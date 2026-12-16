@@ -55,9 +55,27 @@ const inputClassName =
 const labelClassName = 'block text-[13px] font-semibold text-slate-700 dark:text-slate-200';
 
 const onboardingSteps = [
-  { title: 'Entreprise', short: 'Entreprise', description: 'Les informations de votre organisation.' },
-  { title: 'Première station', short: 'Station', description: 'Le lieu où votre activité démarre.' },
-  { title: 'Vérification', short: 'Récapitulatif', description: 'Un dernier regard avant la création.' },
+  {
+    title: 'Créer votre entreprise',
+    short: 'Entreprise',
+    description: 'Donnez un nom à votre espace de gestion.',
+    actionLabel: 'Continuer',
+    icon: Building2,
+  },
+  {
+    title: 'Ajouter votre première station',
+    short: 'Station',
+    description: 'Renseignez le lieu où démarre votre activité.',
+    actionLabel: 'Continuer',
+    icon: Store,
+  },
+  {
+    title: 'Vérifier et créer',
+    short: 'Récapitulatif',
+    description: 'Contrôlez les informations avant de finaliser.',
+    actionLabel: 'Créer mon espace',
+    icon: CheckCircle2,
+  },
 ] as const;
 
 function isPendingAuthTokens(value: unknown): value is PendingAuthTokens {
@@ -330,7 +348,6 @@ export function LoginView({
 
   const showPasswordFields = view === 'login' || view === 'signup' || view === 'reset-password';
   const showSubmit = view !== 'confirmation';
-  const currentOnboarding = onboardingSteps[onboardingStep];
   const marketingCopy = isAdmin
     ? {
         badge: 'Console de la plateforme',
@@ -495,158 +512,256 @@ export function LoginView({
     </>
   );
 
-  const onboardingForm = (
-    <form onSubmit={handleSubmit} className="mt-7">
-      <div aria-live="polite" className="min-h-[300px]">
-        {onboardingStep === 0 && (
-          <div className="space-y-5">
-            <div className="flex items-start gap-3 rounded-2xl border border-cyan-500/15 bg-cyan-500/[0.06] p-4 dark:bg-cyan-400/[0.07]">
-              <div className="rounded-xl bg-cyan-500/15 p-2.5 text-cyan-700 dark:text-cyan-300"><Building2 className="h-5 w-5" /></div>
-              <div>
-                <p className="text-sm font-semibold text-slate-900 dark:text-white">Parlons de votre entreprise</p>
-                <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">Ce nom identifiera votre espace de gestion et pourra être ajusté plus tard.</p>
-              </div>
-            </div>
+  const onboardingStepContent = (
+    <>
+      {onboardingStep === 0 && (
+        <div className="space-y-5">
+          <label className={labelClassName}>
+            Nom de l’entreprise
+            <input
+              autoComplete="organization"
+              required
+              minLength={2}
+              maxLength={120}
+              value={companyName}
+              onChange={(event) => setCompanyName(event.target.value)}
+              placeholder="Ex. Ivoire Auto Wash"
+              className={inputClassName}
+            />
+          </label>
+          <div className="rounded-2xl border border-slate-200/80 bg-slate-50/80 px-4 py-3 text-xs leading-relaxed text-slate-500 dark:border-white/10 dark:bg-white/[0.03] dark:text-slate-400">
+            Votre compte sera créé comme administrateur de cette entreprise.
+          </div>
+        </div>
+      )}
+
+      {onboardingStep === 1 && (
+        <div className="space-y-5">
+          <div className="grid gap-4 sm:grid-cols-2">
             <label className={labelClassName}>
-              Nom de l’entreprise
+              Nom de la station
               <input
-                autoComplete="organization"
+                autoComplete="organization-title"
                 required
                 minLength={2}
                 maxLength={120}
-                value={companyName}
-                onChange={(event) => setCompanyName(event.target.value)}
-                placeholder="Ex. Ivoire Auto Wash"
-                className={inputClassName}
-              />
-            </label>
-            <div className="rounded-2xl border border-slate-200/80 bg-slate-50/80 px-4 py-3 text-xs leading-relaxed text-slate-500 dark:border-white/10 dark:bg-white/[0.03] dark:text-slate-400">
-              Votre compte sera créé comme administrateur de cette entreprise.
-            </div>
-          </div>
-        )}
-
-        {onboardingStep === 1 && (
-          <div className="space-y-5">
-            <div className="flex items-start gap-3 rounded-2xl border border-cyan-500/15 bg-cyan-500/[0.06] p-4 dark:bg-cyan-400/[0.07]">
-              <div className="rounded-xl bg-cyan-500/15 p-2.5 text-cyan-700 dark:text-cyan-300"><Store className="h-5 w-5" /></div>
-              <div>
-                <p className="text-sm font-semibold text-slate-900 dark:text-white">Où se trouve votre première station ?</p>
-                <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">Vous pourrez ajouter d’autres stations depuis votre espace.</p>
-              </div>
-            </div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <label className={labelClassName}>
-                Nom de la station
-                <input
-                  autoComplete="organization-title"
-                  required
-                  minLength={2}
-                  maxLength={120}
-                  value={stationName}
-                  onChange={(event) => setStationName(event.target.value)}
-                  placeholder="Ex. Cocody Centre"
-                  className={inputClassName}
-                />
-              </label>
-              <label className={labelClassName}>
-                Commune
-                <input
-                  autoComplete="address-level2"
-                  required
-                  minLength={2}
-                  maxLength={100}
-                  value={commune}
-                  onChange={(event) => setCommune(event.target.value)}
-                  placeholder="Ex. Cocody"
-                  className={inputClassName}
-                />
-              </label>
-            </div>
-            <label className={labelClassName}>
-              Adresse précise <span className="font-normal text-slate-400">(facultatif)</span>
-              <input
-                autoComplete="street-address"
-                maxLength={200}
-                value={stationAddress}
-                onChange={(event) => setStationAddress(event.target.value)}
-                placeholder="Rue, quartier ou repère"
+                value={stationName}
+                onChange={(event) => setStationName(event.target.value)}
+                placeholder="Ex. Cocody Centre"
                 className={inputClassName}
               />
             </label>
             <label className={labelClassName}>
-              Téléphone de la station <span className="font-normal text-slate-400">(facultatif)</span>
+              Commune
               <input
-                type="tel"
-                inputMode="tel"
-                autoComplete="tel"
-                maxLength={32}
-                value={stationPhone}
-                onChange={(event) => setStationPhone(event.target.value)}
-                placeholder="+225 07 00 00 00 00"
+                autoComplete="address-level2"
+                required
+                minLength={2}
+                maxLength={100}
+                value={commune}
+                onChange={(event) => setCommune(event.target.value)}
+                placeholder="Ex. Cocody"
                 className={inputClassName}
               />
             </label>
           </div>
-        )}
+          <label className={labelClassName}>
+            Adresse précise <span className="font-normal text-slate-400">(facultatif)</span>
+            <input
+              autoComplete="street-address"
+              maxLength={200}
+              value={stationAddress}
+              onChange={(event) => setStationAddress(event.target.value)}
+              placeholder="Rue, quartier ou repère"
+              className={inputClassName}
+            />
+          </label>
+          <label className={labelClassName}>
+            Téléphone de la station <span className="font-normal text-slate-400">(facultatif)</span>
+            <input
+              type="tel"
+              inputMode="tel"
+              autoComplete="tel"
+              maxLength={32}
+              value={stationPhone}
+              onChange={(event) => setStationPhone(event.target.value)}
+              placeholder="+225 07 00 00 00 00"
+              className={inputClassName}
+            />
+          </label>
+        </div>
+      )}
 
-        {onboardingStep === 2 && (
-          <div className="space-y-5">
-            <div className="flex items-start gap-3 rounded-2xl border border-emerald-500/15 bg-emerald-500/[0.06] p-4 dark:bg-emerald-400/[0.06]">
-              <div className="rounded-xl bg-emerald-500/15 p-2.5 text-emerald-700 dark:text-emerald-300"><CheckCircle2 className="h-5 w-5" /></div>
-              <div>
-                <p className="text-sm font-semibold text-slate-900 dark:text-white">Tout est prêt</p>
-                <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">Vérifiez ces informations. Votre espace sera créé juste après confirmation.</p>
-              </div>
-            </div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="rounded-2xl border border-slate-200/80 bg-slate-50/80 p-4 dark:border-white/10 dark:bg-white/[0.03]">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.12em] text-slate-500 dark:text-slate-400"><Building2 className="h-4 w-4 text-cyan-600 dark:text-cyan-300" />Entreprise</div>
-                  <button type="button" onClick={() => setOnboardingStep(0)} className="min-h-8 text-xs font-semibold text-cyan-700 hover:underline dark:text-cyan-300">Modifier</button>
-                </div>
-                <p className="mt-4 break-words text-base font-bold text-slate-900 dark:text-white">{companyName.trim() || '—'}</p>
-              </div>
-              <div className="rounded-2xl border border-slate-200/80 bg-slate-50/80 p-4 dark:border-white/10 dark:bg-white/[0.03]">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.12em] text-slate-500 dark:text-slate-400"><Store className="h-4 w-4 text-cyan-600 dark:text-cyan-300" />Première station</div>
-                  <button type="button" onClick={() => setOnboardingStep(1)} className="min-h-8 text-xs font-semibold text-cyan-700 hover:underline dark:text-cyan-300">Modifier</button>
-                </div>
-                <p className="mt-4 break-words text-base font-bold text-slate-900 dark:text-white">{stationName.trim() || '—'}</p>
-                <div className="mt-3 space-y-2 text-sm text-slate-600 dark:text-slate-400">
-                  <p className="flex items-start gap-2"><MapPin className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" /><span>{commune.trim() || 'Commune non renseignée'}{stationAddress.trim() ? ` · ${stationAddress.trim()}` : ''}</span></p>
-                  <p className="flex items-center gap-2"><Phone className="h-4 w-4 shrink-0 text-slate-400" /><span>{stationPhone.trim() || 'Téléphone non renseigné'}</span></p>
-                </div>
-              </div>
-            </div>
-            <div className="flex items-start gap-3 rounded-2xl bg-slate-900/[0.04] p-4 text-xs leading-relaxed text-slate-600 dark:bg-white/[0.04] dark:text-slate-400">
-              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-cyan-600 dark:text-cyan-300" />
-              <p>Vous serez administrateur de l’entreprise et rattaché à sa première station. Les informations sont transmises au serveur sécurisé pour créer votre espace.</p>
+      {onboardingStep === 2 && (
+        <div className="space-y-5">
+          <div className="flex items-start gap-3 rounded-2xl border border-emerald-500/15 bg-emerald-500/[0.06] p-4 dark:bg-emerald-400/[0.06]">
+            <div className="rounded-xl bg-emerald-500/15 p-2.5 text-emerald-700 dark:text-emerald-300"><CheckCircle2 className="h-5 w-5" /></div>
+            <div>
+              <p className="text-sm font-semibold text-slate-900 dark:text-white">Tout est prêt</p>
+              <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">Vérifiez ces informations. Votre espace sera créé juste après confirmation.</p>
             </div>
           </div>
-        )}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="rounded-2xl border border-slate-200/80 bg-slate-50/80 p-4 dark:border-white/10 dark:bg-white/[0.03]">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.12em] text-slate-500 dark:text-slate-400"><Building2 className="h-4 w-4 text-cyan-600 dark:text-cyan-300" />Entreprise</div>
+                <button type="button" onClick={() => setOnboardingStep(0)} className="min-h-8 text-xs font-semibold text-cyan-700 hover:underline dark:text-cyan-300">Modifier</button>
+              </div>
+              <p className="mt-4 break-words text-base font-bold text-slate-900 dark:text-white">{companyName.trim() || '—'}</p>
+            </div>
+            <div className="rounded-2xl border border-slate-200/80 bg-slate-50/80 p-4 dark:border-white/10 dark:bg-white/[0.03]">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.12em] text-slate-500 dark:text-slate-400"><Store className="h-4 w-4 text-cyan-600 dark:text-cyan-300" />Première station</div>
+                <button type="button" onClick={() => setOnboardingStep(1)} className="min-h-8 text-xs font-semibold text-cyan-700 hover:underline dark:text-cyan-300">Modifier</button>
+              </div>
+              <p className="mt-4 break-words text-base font-bold text-slate-900 dark:text-white">{stationName.trim() || '—'}</p>
+              <div className="mt-3 space-y-2 text-sm text-slate-600 dark:text-slate-400">
+                <p className="flex items-start gap-2"><MapPin className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" /><span>{commune.trim() || 'Commune non renseignée'}{stationAddress.trim() ? ` · ${stationAddress.trim()}` : ''}</span></p>
+                <p className="flex items-center gap-2"><Phone className="h-4 w-4 shrink-0 text-slate-400" /><span>{stationPhone.trim() || 'Téléphone non renseigné'}</span></p>
+              </div>
+            </div>
+          </div>
+          <div className="flex items-start gap-3 rounded-2xl bg-slate-900/[0.04] p-4 text-xs leading-relaxed text-slate-600 dark:bg-white/[0.04] dark:text-slate-400">
+            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-cyan-600 dark:text-cyan-300" />
+            <p>Vous serez administrateur de l’entreprise et rattaché à sa première station. Les informations sont transmises au serveur sécurisé pour créer votre espace.</p>
+          </div>
+        </div>
+      )}
+    </>
+  );
+
+  const onboardingForm = (
+    <form onSubmit={handleSubmit} className="mt-7">
+      <div className="mb-5">
+        <div className="flex items-center justify-between gap-3 text-xs sm:text-sm">
+          <span className="text-slate-500 dark:text-slate-400">
+            <span className="font-semibold text-slate-900 dark:text-white">{onboardingStep}</span> sur {onboardingSteps.length} étapes terminées
+          </span>
+          <span className="shrink-0 font-medium text-slate-600 dark:text-slate-300">Étape {onboardingStep + 1} sur {onboardingSteps.length}</span>
+        </div>
+        <div
+          role="progressbar"
+          aria-label="Progression de l’onboarding"
+          aria-valuemin={0}
+          aria-valuemax={onboardingSteps.length}
+          aria-valuenow={onboardingStep}
+          aria-valuetext={`${onboardingStep} étape${onboardingStep === 1 ? '' : 's'} terminée${onboardingStep === 1 ? '' : 's'} sur ${onboardingSteps.length}`}
+          className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-100 dark:bg-white/[0.07]"
+        >
+          <div
+            className="h-full rounded-full bg-emerald-500 transition-all duration-500"
+            style={{ width: `${(onboardingStep / onboardingSteps.length) * 100}%` }}
+          />
+        </div>
       </div>
 
-      {error && <p role="alert" className="mt-5 rounded-2xl border border-rose-500/20 bg-rose-500/10 p-4 text-sm leading-relaxed text-rose-600 dark:text-rose-300">{error}</p>}
+      <div className="space-y-3">
+        {onboardingSteps.map((step, index) => {
+          const completed = index < onboardingStep;
+          const active = index === onboardingStep;
+          const StepIcon = step.icon;
+          const completedSummary = index === 0
+            ? companyName.trim()
+            : [stationName.trim(), commune.trim()].filter(Boolean).join(' · ');
 
-      <div className="mt-7 flex flex-col-reverse gap-3 border-t border-slate-200/80 pt-5 sm:flex-row sm:items-center sm:justify-between dark:border-white/10">
-        <button
-          type="button"
-          onClick={() => setOnboardingStep((step) => (step === 2 ? 1 : 0))}
-          disabled={onboardingStep === 0 || busy}
-          className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-2xl px-4 text-sm font-semibold text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-35 dark:text-slate-400 dark:hover:bg-white/[0.06] dark:hover:text-white"
-        >
-          <ChevronLeft className="h-4 w-4" /> Précédent
-        </button>
-        <button
-          type="submit"
-          disabled={busy || !configured || (onboardingStep === 2 && (!signupReady || !pendingTokens))}
-          className="inline-flex min-h-[50px] flex-1 items-center justify-center gap-2 rounded-2xl bg-cyan-400 px-5 text-sm font-bold text-slate-950 shadow-lg shadow-cyan-950/10 transition hover:-translate-y-0.5 hover:bg-cyan-300 disabled:translate-y-0 disabled:cursor-not-allowed disabled:opacity-45 sm:flex-none"
-        >
-          {busy ? <><Loader2 className="h-4 w-4 animate-spin" />Création en cours…</> : <>{onboardingStep === 2 ? <Check className="h-4 w-4" /> : null}{submitLabel}{onboardingStep < 2 ? <ArrowRight className="h-4 w-4 transition group-hover:translate-x-0.5" /> : null}</>}
-        </button>
+          return (
+            <section
+              key={step.title}
+              className={`rounded-2xl border p-4 transition-colors duration-200 ${
+                active
+                  ? 'border-cyan-500/35 bg-cyan-500/[0.06] dark:bg-cyan-400/[0.07]'
+                  : completed
+                    ? 'border-emerald-500/20 bg-emerald-500/[0.03] dark:bg-emerald-400/[0.04]'
+                    : 'border-slate-200/80 bg-white/70 dark:border-white/10 dark:bg-white/[0.02]'
+              }`}
+            >
+              <div className="flex gap-3">
+                <div className="mt-0.5 shrink-0">
+                  <span className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-semibold ${
+                    completed
+                      ? 'bg-emerald-500 text-white'
+                      : active
+                        ? 'bg-cyan-500 text-white'
+                        : 'bg-slate-100 text-slate-400 dark:bg-white/[0.06] dark:text-slate-500'
+                  }`}>
+                    {completed ? <Check aria-hidden="true" className="h-4 w-4" /> : index + 1}
+                  </span>
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-start gap-3">
+                    <div className="min-w-0 flex-1">
+                      <p className={`font-semibold leading-6 ${
+                        completed
+                          ? 'text-slate-500 line-through dark:text-slate-400'
+                          : active
+                            ? 'text-slate-900 dark:text-white'
+                            : 'text-slate-500 dark:text-slate-400'
+                      }`}>
+                        {step.title}
+                      </p>
+                      <p className={`mt-0.5 text-sm leading-5 ${active ? 'text-slate-600 dark:text-slate-400' : 'text-slate-500/70 dark:text-slate-500'}`}>
+                        {step.description}
+                      </p>
+                    </div>
+                    <StepIcon
+                      aria-hidden="true"
+                      className={`mt-0.5 h-5 w-5 shrink-0 ${
+                        completed
+                          ? 'text-emerald-500/60'
+                          : active
+                            ? 'text-cyan-600 dark:text-cyan-300'
+                            : 'text-slate-400/60 dark:text-slate-500/60'
+                      }`}
+                    />
+                  </div>
+
+                  {completed && (
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-3 dark:border-white/10">
+                      <p className="min-w-0 flex-1 truncate text-sm font-medium text-slate-600 dark:text-slate-300">
+                        {completedSummary || 'Informations renseignées'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setOnboardingStep(index as OnboardingStep)}
+                        disabled={busy}
+                        aria-label={`Modifier ${step.short.toLowerCase()}`}
+                        className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-cyan-700 transition hover:bg-cyan-500/10 disabled:cursor-not-allowed disabled:opacity-50 dark:text-cyan-300"
+                      >
+                        Modifier <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
+
+                  {active && (
+                    <div aria-live="polite" className="mt-4 border-t border-slate-200/80 pt-4 dark:border-white/10">
+                      {onboardingStepContent}
+                      {error && <p role="alert" className="mt-5 rounded-2xl border border-rose-500/20 bg-rose-500/10 p-4 text-sm leading-relaxed text-rose-600 dark:text-rose-300">{error}</p>}
+                      <button
+                        type="submit"
+                        disabled={busy || !configured || (index === 2 && (!signupReady || !pendingTokens))}
+                        className="group mt-5 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-cyan-400 px-4 text-sm font-bold text-slate-950 shadow-lg shadow-cyan-950/10 transition hover:-translate-y-0.5 hover:bg-cyan-300 disabled:translate-y-0 disabled:cursor-not-allowed disabled:opacity-45 sm:w-auto"
+                      >
+                        {busy ? (
+                          <><Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />Création en cours…</>
+                        ) : (
+                          <>
+                            <StepIcon aria-hidden="true" className="h-4 w-4 shrink-0" />
+                            {step.actionLabel}
+                            {index === 2
+                              ? <Check aria-hidden="true" className="h-4 w-4" />
+                              : <ArrowRight aria-hidden="true" className="h-4 w-4 transition group-hover:translate-x-0.5" />}
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </section>
+          );
+        })}
       </div>
-      <p className="mt-4 flex items-center justify-center gap-2 text-center text-[11px] leading-relaxed text-slate-400">
+      <p className="mt-5 flex items-center justify-center gap-2 text-center text-[11px] leading-relaxed text-slate-400">
         <ShieldCheck className="h-3.5 w-3.5 shrink-0" /> Connexion sécurisée · Vos informations restent confidentielles
       </p>
     </form>
@@ -686,19 +801,14 @@ export function LoginView({
           </p>
 
           {isOnboarding ? (
-            <div className="mt-7 grid max-w-lg grid-cols-3 gap-2 sm:gap-3">
-              {onboardingSteps.map((step, index) => {
-                const completed = index < onboardingStep;
-                const active = index === onboardingStep;
-                return (
-                  <div key={step.title} className={`rounded-2xl border p-3 backdrop-blur-md sm:p-3.5 ${active ? 'border-cyan-200/40 bg-cyan-300/15' : completed ? 'border-white/20 bg-white/10' : 'border-white/10 bg-slate-950/15'}`}>
-                    <span className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold ${completed ? 'bg-cyan-200 text-slate-950' : active ? 'bg-cyan-200/20 text-cyan-100 ring-1 ring-cyan-100/50' : 'bg-white/10 text-white/60'}`}>
-                      {completed ? <Check className="h-4 w-4" /> : index + 1}
-                    </span>
-                    <p className={`mt-3 text-[11px] font-semibold sm:text-xs ${active ? 'text-white' : 'text-white/70'}`}>{step.short}</p>
-                  </div>
-                );
-              })}
+            <div className="mt-7 flex max-w-lg items-start gap-4 rounded-2xl border border-white/15 bg-slate-950/20 p-4 backdrop-blur-md sm:p-5">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-cyan-200/15 text-cyan-100">
+                <CheckCircle2 className="h-5 w-5" />
+              </div>
+              <div>
+                <p className="text-sm font-semibold text-white">Votre espace en trois étapes</p>
+                <p className="mt-1 text-xs leading-relaxed text-white/70">Entreprise, première station, puis vérification. Vous pourrez ajuster les informations plus tard.</p>
+              </div>
             </div>
           ) : (
             <div className="mt-7 flex flex-wrap gap-2">
@@ -724,45 +834,10 @@ export function LoginView({
 
             {isOnboarding ? (
               <>
-                <div className="mt-5 flex items-start justify-between gap-4">
-                  <div>
-                    <p className="text-xs font-bold uppercase tracking-[0.16em] text-cyan-700 dark:text-cyan-300">Étape {onboardingStep + 1} sur 3</p>
-                    <h1 className="mt-2 font-display text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white sm:text-3xl">Créons votre espace</h1>
-                    <p className="mt-2 text-sm leading-relaxed text-slate-500 dark:text-slate-400">Une configuration simple pour démarrer sereinement.</p>
-                  </div>
-                  <div className="hidden h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 sm:flex"><Building2 className="h-6 w-6" /></div>
-                </div>
-
-                <nav aria-label="Progression de l’onboarding" className="mt-6">
-                  <div className="flex items-center justify-between gap-2">
-                    {onboardingSteps.map((step, index) => {
-                      const completed = index < onboardingStep;
-                      const active = index === onboardingStep;
-                      return (
-                        <button
-                          key={step.title}
-                          type="button"
-                          onClick={() => { if (index < onboardingStep) setOnboardingStep(index as OnboardingStep); }}
-                          disabled={index > onboardingStep || busy}
-                          aria-current={active ? 'step' : undefined}
-                          className={`flex min-h-[36px] items-center gap-2 text-left text-xs font-semibold transition disabled:cursor-default ${active ? 'text-cyan-800 dark:text-cyan-200' : completed ? 'text-slate-700 dark:text-slate-300' : 'text-slate-400 dark:text-slate-500'}`}
-                        >
-                          <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border ${completed ? 'border-cyan-500 bg-cyan-500 text-white' : active ? 'border-cyan-500 bg-cyan-500/10 text-cyan-700 dark:text-cyan-200' : 'border-slate-300 dark:border-white/15'}`}>
-                            {completed ? <Check className="h-4 w-4" /> : index + 1}
-                          </span>
-                          <span className="hidden sm:inline">{step.short}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <div role="progressbar" aria-label="Progression de l’onboarding" aria-valuemin={1} aria-valuemax={3} aria-valuenow={onboardingStep + 1} aria-valuetext={`Étape ${onboardingStep + 1} sur 3`} className="mt-3 h-1.5 overflow-hidden rounded-full bg-slate-100 dark:bg-white/[0.07]">
-                    <div className="h-full rounded-full bg-gradient-to-r from-cyan-500 to-sky-400 transition-all duration-500" style={{ width: `${((onboardingStep + 1) / onboardingSteps.length) * 100}%` }} />
-                  </div>
-                </nav>
-
-                <div className="mt-6 border-b border-slate-200/80 pb-3 dark:border-white/10">
-                  <h2 className="text-base font-bold text-slate-900 dark:text-white">{currentOnboarding.title}</h2>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{currentOnboarding.description}</p>
+                <div className="mt-5">
+                  <p className="text-xs font-bold uppercase tracking-[0.16em] text-cyan-700 dark:text-cyan-300">Configuration guidée</p>
+                  <h1 className="mt-2 font-display text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white sm:text-3xl">Créons votre espace</h1>
+                  <p className="mt-2 text-sm leading-relaxed text-slate-500 dark:text-slate-400">Complétez ces étapes pour démarrer sereinement avec votre première station.</p>
                 </div>
                 {onboardingForm}
               </>
