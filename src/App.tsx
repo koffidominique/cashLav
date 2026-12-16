@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
@@ -48,17 +48,20 @@ import { PWAInstallButton } from './components/PWAInstallButton.tsx';
 import { LoginView } from './components/LoginView.tsx';
 import { SkeletonCard } from './components/SkeletonLoader.tsx';
 import { VerticalPowerUpDock } from './components/VerticalPowerUpDock.tsx';
+import { LiveIcon } from './components/LiveIcon.tsx';
 import type { ReceiptDocumentData } from './lib/receiptExport.ts';
 import { useOnlineStatus } from './hooks/useOnlineStatus.ts';
 import { useOfflineCashQueue } from './hooks/useOfflineCashQueue.ts';
 import { useStockAlerts } from './hooks/useStockAlerts.ts';
 import { useAnalyticsEvents } from './hooks/useAnalyticsEvents.ts';
 import { enqueueOfflineCashPayment } from './lib/offlineCashQueue.ts';
+import { appLogoOf, appNameOf } from './lib/branding.ts';
 import { authConfig, clearAuth, hasPendingAuthCallback, logout, restoreAuth, type AuthSession } from './lib/auth.ts';
 import {
   addCashExpense,
   closeCashRegister,
   consumeInventoryItem,
+  createInventoryItem,
   createOrder,
   createStation,
   createStationBay,
@@ -67,6 +70,7 @@ import {
   createSubscriptionRequest,
   createSubscriptionUpgradeRequest,
   createWasher,
+  deleteInventoryItem,
   fetchAnalyticsOverview,
   fetchWorkspace,
   generateWeeklyRotation,
@@ -97,9 +101,9 @@ import {
   BUTTON_TAP,
   MODAL_BACKDROP,
   MODAL_PANEL,
+  PAGE_VARIANTS,
   SPRING_MODAL,
   SPRING_SNAPPY,
-  VIEW_VARIANTS,
 } from './lib/motion.ts';
 import {
   formatInventoryQty,
@@ -209,6 +213,19 @@ export default function App() {
       navigate('/');
     }
   }, [activeTab, location.pathname, navigate]);
+
+  // Direction de navigation : pilote le glissement latéral des transitions de page
+  const prevTabRef = useRef(activeTab);
+  const [tabDirection, setTabDirection] = useState(1);
+  useEffect(() => {
+    const order = NAV_ITEMS.map((n) => n.id);
+    const prevIndex = order.indexOf(prevTabRef.current);
+    const nextIndex = order.indexOf(activeTab);
+    if (prevIndex !== nextIndex) {
+      setTabDirection(nextIndex > prevIndex ? 1 : -1);
+    }
+    prevTabRef.current = activeTab;
+  }, [activeTab]);
 
   const [showNewStationModal, setShowNewStationModal] = useState(false);
   const [newStationName, setNewStationName] = useState('');
@@ -515,7 +532,12 @@ export default function App() {
         <div className="min-h-screen bg-slate-50 dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100 flex flex-col">
           <header className="sticky top-0 z-30 h-16 bg-slate-50/90 dark:bg-[#0B0F17]/90 backdrop-blur-md border-b border-slate-200 dark:border-white/[0.10] px-6 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <span className="font-display text-base font-bold text-slate-900 dark:text-white whitespace-nowrap">IvoireWash SuperAdmin</span>
+              <div className="brand-conic-frame brand-conic-static w-9 h-9 rounded-xl shrink-0">
+                <div className="brand-conic-inner rounded-[10px] bg-white overflow-hidden flex items-center justify-center">
+                  <img src="/images/washpilot-mark.png" alt="" className="w-full h-full object-contain p-0.5" />
+                </div>
+              </div>
+              <span className="font-display text-base font-bold text-slate-900 dark:text-white whitespace-nowrap">WashPilot SuperAdmin</span>
               <span className="hidden sm:inline text-xs text-slate-500 dark:text-slate-400 truncate">Console du propriétaire de la plateforme · Espèces FCFA</span>
             </div>
             <div className="flex items-center gap-2">
@@ -557,11 +579,23 @@ export default function App() {
         <aside className="hidden lg:flex lg:w-68 lg:flex-col lg:fixed lg:inset-y-0 bg-white dark:bg-[#101622] border-r border-slate-200 dark:border-white/[0.10] shadow-[10px_0_32px_-12px_rgba(2,6,23,0.12)] dark:shadow-[14px_0_40px_-10px_rgba(0,0,0,0.75)] px-4 py-5 justify-between overflow-y-auto z-20">
           <div className="space-y-5">
             <div className="px-2">
-              <div className="font-display text-xl font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
-                IvoireWash ERP
-              </div>
-              <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-                {workspace?.tenant?.name ?? (authMode === 'supabase' ? 'Espace sécurisé' : 'Lagunes Auto Clean CI')}
+              <div className="flex items-center gap-2.5">
+                <div className="brand-conic-frame brand-conic-static w-10 h-10 rounded-2xl shrink-0">
+                  <div className="brand-conic-inner rounded-[14px] bg-white overflow-hidden flex items-center justify-center">
+                    <img src={appLogoOf(workspace?.tenant)} alt="" className="w-full h-full object-contain p-0.5" />
+                  </div>
+                </div>
+                <div className="min-w-0">
+                  <div className="font-display text-xl font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap truncate">
+                    {appNameOf(workspace?.tenant)}
+                    <span className="ml-1.5 align-middle inline-flex items-center rounded-md bg-cyan-500/12 border border-cyan-500/35 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.14em] text-cyan-600 dark:text-cyan-300">
+                      ERP
+                    </span>
+                  </div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                    {workspace?.tenant?.name ?? (authMode === 'supabase' ? 'Espace sécurisé' : 'Lagunes Auto Clean CI')}
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -636,7 +670,7 @@ export default function App() {
             </div>
 
             <nav className="space-y-1.5" aria-label="Navigation principale">
-              {visibleNavItems.map((item) => {
+              {visibleNavItems.map((item, navIndex) => {
                 const Icon = item.icon;
                 const active = activeTab === item.id;
                 const invAlertCount =
@@ -664,7 +698,12 @@ export default function App() {
                       />
                     )}
                     <span className="relative z-10 flex items-center gap-3 min-w-0">
-                      <Icon className="w-4 h-4 shrink-0" />
+                      <LiveIcon
+                        icon={Icon}
+                        className="w-4 h-4 shrink-0"
+                        idle="none"
+                        delay={navIndex * 0.04}
+                      />
                       <span className="truncate">{item.label}</span>
                     </span>
                     {invAlertCount > 0 && (
@@ -672,7 +711,12 @@ export default function App() {
                         title={`${invAlertCount} stock(s) critique(s)`}
                         className="relative z-10 inline-flex items-center gap-1 text-xs font-mono tabular-nums font-bold text-rose-500 shrink-0"
                       >
-                        <AlertTriangle className="w-3.5 h-3.5" />
+                        <LiveIcon
+                          icon={AlertTriangle}
+                          className="w-3.5 h-3.5"
+                          idle="wiggle"
+                          hoverable={false}
+                        />
                         <span>{invAlertCount}</span>
                       </span>
                     )}
@@ -710,8 +754,15 @@ export default function App() {
         <div className="flex-1 lg:pl-68 flex flex-col min-w-0 pb-20 lg:pb-8 pb-mobile-nav-safe">
           <header className="sticky top-0 z-30 h-14 sm:h-16 bg-slate-50/90 dark:bg-[#0B0F17]/90 backdrop-blur-md border-b border-slate-200 dark:border-white/[0.10] shadow-[0_8px_24px_-12px_rgba(2,6,23,0.18)] dark:shadow-[0_12px_32px_-12px_rgba(0,0,0,0.8)] px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
-              <span className="lg:hidden font-display text-base font-bold text-slate-900 dark:text-white whitespace-nowrap shrink-0">
-                IvoireWash
+              <span className="lg:hidden flex items-center gap-2 shrink-0">
+                <span className="brand-conic-frame brand-conic-static w-8 h-8 rounded-xl">
+                  <span className="brand-conic-inner rounded-[10px] bg-white overflow-hidden flex items-center justify-center">
+                    <img src={appLogoOf(workspace?.tenant)} alt="" className="w-full h-full object-contain p-0.5" />
+                  </span>
+                </span>
+                <span className="font-display text-base font-bold text-slate-900 dark:text-white whitespace-nowrap">
+                  {appNameOf(workspace?.tenant)}
+                </span>
               </span>
               <span className="hidden lg:inline text-sm font-semibold text-slate-900 dark:text-white truncate">
                 {activeNav.label}
@@ -800,7 +851,8 @@ export default function App() {
               {activeTab === 'superadmin' ? (
                 <motion.div
                   key="superadmin"
-                  variants={VIEW_VARIANTS}
+                  variants={PAGE_VARIANTS}
+                  custom={tabDirection}
                   initial="initial"
                   animate="animate"
                   exit="exit"
@@ -821,7 +873,8 @@ export default function App() {
                 workspaceLoading ? (
                   <motion.div
                     key="loading"
-                    variants={VIEW_VARIANTS}
+                    variants={PAGE_VARIANTS}
+                    custom={tabDirection}
                     initial="initial"
                     animate="animate"
                     exit="exit"
@@ -839,7 +892,8 @@ export default function App() {
                 ) : (
                   <motion.section
                     key="workspace-load-error"
-                    variants={VIEW_VARIANTS}
+                    variants={PAGE_VARIANTS}
+                    custom={tabDirection}
                     initial="initial"
                     animate="animate"
                     exit="exit"
@@ -872,7 +926,8 @@ export default function App() {
               ) : (
                 <motion.div
                   key={`${activeTab}-${workspace.activeStationId}`}
-                  variants={VIEW_VARIANTS}
+                  variants={PAGE_VARIANTS}
+                  custom={tabDirection}
                   initial="initial"
                   animate="animate"
                   exit="exit"
@@ -1025,6 +1080,12 @@ export default function App() {
                       onUpdateThreshold={(id, payload) =>
                         runMutation(() => updateInventoryThreshold(sessionCtx, id, payload))
                       }
+                      onCreateItem={(payload) =>
+                        runMutation(() => createInventoryItem(sessionCtx, payload))
+                      }
+                      onDeleteItem={(id) =>
+                        runMutation(() => deleteInventoryItem(sessionCtx, id))
+                      }
                     /></Suspense>
                   )}
                   {activeTab === 'clients' && <Suspense fallback={<div className="h-64 rounded-2xl bg-white dark:bg-[#131A26] erp-surface animate-pulse" />}><ClientsTariffsView workspace={workspace} sessionCtx={sessionCtx} /></Suspense>}
@@ -1056,8 +1117,14 @@ export default function App() {
                       onSendSms={sendSms}
                       sessionCtx={sessionCtx}
                       onResetDemo={async () => {
-                        await resetDemoData(sessionCtx);
-                        await refreshData(sessionCtx, scope, period);
+                        try {
+                          setErrorMsg('');
+                          await resetDemoData(sessionCtx);
+                          await refreshData(sessionCtx, scope, period);
+                        } catch (err) {
+                          setErrorMsg(err instanceof Error ? err.message : 'Erreur opérationnelle');
+                          throw err;
+                        }
                       }}
                       onSubmitSubscriptionRequest={(action, payload) =>
                         (action === 'new'

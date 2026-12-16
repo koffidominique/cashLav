@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Building2,
   CarFront,
   Check,
   Database,
+  Image as ImageIcon,
   MessageSquare,
   Moon,
   Plus,
@@ -15,10 +16,13 @@ import {
   SlidersHorizontal,
   Sun,
   Tag,
+  Trash2,
+  Upload,
   WifiOff,
 } from 'lucide-react';
 import { useOnlineStatus } from '../hooks/useOnlineStatus.ts';
 import type { SessionContext } from '../lib/api.ts';
+import { DEFAULT_APP_LOGO, downscaleImageToDataUrl } from '../lib/branding.ts';
 import type { ReceiptFormat } from '../lib/receiptExport.ts';
 import {
   BUTTON_HOVER,
@@ -64,6 +68,8 @@ interface SettingsViewProps {
     phone?: string;
     receiptFooter?: string;
     defaultOpeningFloatFCFA?: number;
+    appName?: string;
+    appLogo?: string;
   }) => Promise<void>;
   onCreateBay: (payload: { name: string; bayType: string }) => Promise<void>;
   onUpdateBayConfig: (bayId: string, payload: { name: string; bayType: string }) => Promise<void>;
@@ -161,6 +167,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [defaultFloat, setDefaultFloat] = useState<number>(
     activeStation?.defaultOpeningFloatFCFA ?? 25000
   );
+  // Marque blanche : nom & logo personnalisés par le propriétaire
+  const [appName, setAppName] = useState(workspace.tenant.appName ?? '');
+  const [appLogo, setAppLogo] = useState(workspace.tenant.appLogo ?? '');
+  const [logoBusy, setLogoBusy] = useState(false);
+  const logoInputRef = useRef<HTMLInputElement>(null);
+
+  const handleLogoFile = async (file: File | undefined) => {
+    if (!file || !canEditTenantAndTariffs) return;
+    if (!file.type.startsWith('image/')) {
+      setErrorMsg('Fichier image requis (PNG ou JPEG).');
+      return;
+    }
+    setLogoBusy(true);
+    setErrorMsg('');
+    try {
+      const dataUrl = await downscaleImageToDataUrl(file, 256);
+      setAppLogo(dataUrl);
+      setFeedback('Logo chargé — pensez à enregistrer les paramètres.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Impossible de lire cette image.');
+    } finally {
+      setLogoBusy(false);
+    }
+  };
 
   // Section 2: Bays State
   const [newBayName, setNewBayName] = useState('');
@@ -270,6 +300,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         phone: stationPhone,
         receiptFooter,
         defaultOpeningFloatFCFA: defaultFloat,
+        appName: canEditTenantAndTariffs ? appName.trim() : undefined,
+        appLogo: canEditTenantAndTariffs ? appLogo : undefined,
       });
       setFeedback('Paramètres entreprise et station enregistrés.');
     } catch (err) {
@@ -501,6 +533,112 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   Lecture seule (profil Caissier)
                 </span>
               )}
+            </div>
+
+            {/* Marque blanche : logo & nom de l'application du propriétaire */}
+            <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-[#0B0F17]/60 p-4 sm:p-5">
+              <div className="flex flex-col sm:flex-row gap-5">
+                <div className="flex flex-col items-center gap-2.5 shrink-0">
+                  <motion.div
+                    whileHover={canEditTenantAndTariffs ? { scale: 1.02 } : undefined}
+                    whileTap={BUTTON_TAP}
+                    onClick={() => canEditTenantAndTariffs && logoInputRef.current?.click()}
+                    onDragOver={(e) => {
+                      if (canEditTenantAndTariffs) e.preventDefault();
+                    }}
+                    onDrop={(e) => {
+                      if (!canEditTenantAndTariffs) return;
+                      e.preventDefault();
+                      void handleLogoFile(e.dataTransfer.files?.[0]);
+                    }}
+                    className={`brand-conic-frame w-[120px] h-[120px] rounded-[22px] ${
+                      canEditTenantAndTariffs ? 'cursor-pointer' : 'opacity-70'
+                    }`}
+                    title={canEditTenantAndTariffs ? 'Cliquer ou déposer une image' : undefined}
+                  >
+                    <div className="brand-conic-inner rounded-[20px] bg-white overflow-hidden flex items-center justify-center">
+                      <img
+                        src={appLogo || DEFAULT_APP_LOGO}
+                        alt="Logo de l’application"
+                        className="w-full h-full object-contain p-1.5"
+                      />
+                    </div>
+                  </motion.div>
+                  {canEditTenantAndTariffs && (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => logoInputRef.current?.click()}
+                        disabled={busy || logoBusy || !isOnline}
+                        className="min-h-[32px] px-3 rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:opacity-45 text-slate-950 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        {logoBusy ? (
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Upload className="w-3.5 h-3.5" />
+                        )}
+                        <span>Charger une image</span>
+                      </button>
+                      {(appLogo || workspace.tenant.appLogo) && (
+                        <button
+                          type="button"
+                          onClick={() => setAppLogo('')}
+                          disabled={busy || !isOnline}
+                          title="Revenir au logo officiel WashPilot"
+                          className="min-h-[32px] w-9 rounded-xl erp-surface-sub text-slate-500 hover:text-rose-500 disabled:opacity-45 inline-flex items-center justify-center cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      <input
+                        ref={logoInputRef}
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                        className="hidden"
+                        onChange={(e) => {
+                          void handleLogoFile(e.target.files?.[0]);
+                          e.target.value = '';
+                        }}
+                      />
+                    </div>
+                  )}
+                  <p className="text-[10px] text-slate-400 dark:text-slate-500 text-center">
+                    PNG · JPEG · 256×256 conseillé
+                  </p>
+                </div>
+
+                <div className="flex-1 space-y-3 min-w-0">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                      Nom de l’application (marque affichée)
+                    </label>
+                    <div className="relative">
+                      <ImageIcon className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
+                      <input
+                        type="text"
+                        disabled={!canEditTenantAndTariffs}
+                        value={appName}
+                        onChange={(e) => setAppName(e.target.value)}
+                        placeholder="WashPilot (marque standard)"
+                        className="w-full min-h-[42px] rounded-xl bg-white dark:bg-[#0B0F17] erp-surface-sub pl-10 pr-3.5 text-sm text-slate-900 dark:text-white disabled:opacity-60"
+                      />
+                    </div>
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                    Habillez l’application à vos couleurs : le logo et le nom choisis remplacent la
+                    marque officielle <strong className="text-slate-700 dark:text-slate-200">WashPilot</strong> dans
+                    le menu, l’en-tête et les exports. Laissez vide pour conserver la marque standard.
+                  </p>
+                  {(Boolean(appName.trim()) || Boolean(appLogo)) && (
+                    <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/12 border border-emerald-500/35 px-2.5 py-1">
+                      <Check className="w-3 h-3 text-emerald-500" />
+                      <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                        Personnalisation en cours d’édition
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

@@ -65,7 +65,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
             >
               <div className="flex items-center justify-between">
                 <h3 className="text-lg font-semibold text-slate-900 dark:text-white">
-                  Installer IvoireWash (PWA)
+                  Installer WashPilot (PWA)
                 </h3>
                 <button
                   type="button"
@@ -80,12 +80,12 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
                 <ol className="mt-4 space-y-3 text-sm text-slate-600 dark:text-slate-300">
                   <li>1. Appuyez sur le bouton <strong>Partager</strong> dans la barre Safari.</li>
                   <li>2. Faites défiler et sélectionnez <strong>Sur l’écran d’accueil</strong>.</li>
-                  <li>3. Confirmez pour lancer IvoireWash en plein écran hors-ligne.</li>
+                  <li>3. Confirmez pour lancer WashPilot en plein écran hors-ligne.</li>
                 </ol>
               ) : (
                 <ol className="mt-4 space-y-3 text-sm text-slate-600 dark:text-slate-300">
                   <li>1. Ouvrez le menu du navigateur (<strong>⋮</strong> sur Android/Chrome ou icône d’installation dans la barre d’adresse).</li>
-                  <li>2. Sélectionnez <strong>Installer IvoireWash ERP</strong> ou <strong>Ajouter à l’écran d’accueil</strong>.</li>
+                  <li>2. Sélectionnez <strong>Installer WashPilot ERP</strong> ou <strong>Ajouter à l’écran d’accueil</strong>.</li>
                   <li>3. L’application s’exécute ensuite comme une application native avec cache hors-ligne.</li>
                 </ol>
               )}

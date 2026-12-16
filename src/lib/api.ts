@@ -605,6 +605,35 @@ export async function restockInventoryItem(
   return res.workspace;
 }
 
+export async function createInventoryItem(
+  ctx: SessionContext,
+  payload: {
+    name: string;
+    unit: string;
+    quantity: number;
+    minThreshold: number;
+    unitCostFCFA: number;
+  }
+): Promise<WorkspaceSnapshot> {
+  const res = await request<{ workspace: WorkspaceSnapshot }>(
+    '/api/v1/app/inventory',
+    ctx,
+    { method: 'POST', body: payload, requireOnline: true }
+  );
+  setCachedWorkspace(res.workspace);
+  return res.workspace;
+}
+
+export async function deleteInventoryItem(ctx: SessionContext, itemId: string): Promise<WorkspaceSnapshot> {
+  const res = await request<{ workspace: WorkspaceSnapshot }>(
+    `/api/v1/app/inventory/${encodeURIComponent(itemId)}`,
+    ctx,
+    { method: 'DELETE', requireOnline: true }
+  );
+  setCachedWorkspace(res.workspace);
+  return res.workspace;
+}
+
 export async function consumeInventoryItem(
   ctx: SessionContext,
   itemId: string,
@@ -644,6 +673,8 @@ export async function updateCompanyStationSettings(
     phone?: string;
     receiptFooter?: string;
     defaultOpeningFloatFCFA?: number;
+    appName?: string;
+    appLogo?: string;
   }
 ): Promise<WorkspaceSnapshot> {
   const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/app/settings/company', ctx, {

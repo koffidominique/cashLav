@@ -56,6 +56,10 @@ export interface Tenant {
   ownerEmail: string;
   subscriptionEndsAt: string;
   createdAt: string;
+  /** Nom d'application personnalisé par le propriétaire (blanc-marque). */
+  appName?: string;
+  /** Logo personnalisé (data URL) choisi par le propriétaire. */
+  appLogo?: string;
 }
 
 export interface SubscriptionPayment {

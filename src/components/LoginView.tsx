@@ -324,7 +324,7 @@ export function LoginView({
   };
 
   const title = isAdmin
-    ? 'IvoireWash SuperAdmin'
+    ? 'WashPilot SuperAdmin'
     : view === 'signup'
       ? 'Créer un compte'
       : view === 'recover'
@@ -344,7 +344,7 @@ export function LoginView({
           ? onboardingStep === 2 ? 'Créer mon espace' : 'Continuer'
           : view === 'reset-password'
             ? 'Enregistrer le nouveau mot de passe'
-            : 'Se connecter';
+            : 'Accéder à mon espace';
 
   const showPasswordFields = view === 'login' || view === 'signup' || view === 'reset-password';
   const showSubmit = view !== 'confirmation';
@@ -362,7 +362,7 @@ export function LoginView({
         }
       : view === 'signup'
         ? {
-            badge: 'Bienvenue chez IvoireWash',
+            badge: 'Bienvenue chez WashPilot',
             title: 'Votre activité mérite un espace à sa mesure.',
             body: 'Créez votre compte, puis configurez votre entreprise et votre première station dans un parcours guidé.',
           }
@@ -379,9 +379,9 @@ export function LoginView({
                 body: 'Confirmez votre adresse pour continuer la création de votre espace professionnel.',
               }
             : {
-                badge: 'Gestion professionnelle · Côte d’Ivoire',
-                title: 'Votre station, plus simple à piloter.',
-                body: 'Retrouvez les opérations, l’équipe et les indicateurs essentiels de votre activité au même endroit.',
+                badge: 'Stations de lavage · Côte d’Ivoire',
+                title: 'Votre station brille, votre gestion aussi.',
+                body: 'Retrouvez tickets, équipes et caisse au même endroit, et pilotez chaque journée en toute clarté.',
               };
 
   const statusContent = (
@@ -780,11 +780,11 @@ export function LoginView({
         <div aria-hidden="true" className="pointer-events-none absolute -right-32 top-1/4 -z-10 h-80 w-80 rounded-full border border-cyan-200/15 bg-cyan-200/[0.04] blur-[1px]" />
 
         <div className="relative z-10 flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-white/20 bg-white/10 text-cyan-200 shadow-lg backdrop-blur-md">
-            <Droplets className="h-6 w-6" />
+          <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-white/20 bg-white shadow-lg overflow-hidden">
+            <img src="/images/washpilot-mark.png" alt="WashPilot" className="h-full w-full object-contain p-0.5" />
           </div>
           <div>
-            <p className="font-display text-base font-extrabold tracking-tight">IvoireWash</p>
+            <p className="font-display text-base font-extrabold tracking-tight">WashPilot</p>
             <p className="text-[11px] font-medium tracking-wide text-white/65">ERP · GESTION DE STATIONS</p>
           </div>
         </div>
@@ -845,11 +845,17 @@ export function LoginView({
               <>
                 <div className="mb-7 flex items-center justify-between gap-4">
                   <div className="flex items-center gap-3">
-                    <div className={`flex h-12 w-12 items-center justify-center rounded-2xl ${isAdmin ? 'bg-rose-500/15 text-rose-500' : 'bg-cyan-400/15 text-cyan-700 dark:text-cyan-300'}`}>
-                      {isAdmin ? <ShieldCheck className="h-6 w-6" /> : view === 'recover' || view === 'reset-password' ? <LockKeyhole className="h-6 w-6" /> : <Droplets className="h-6 w-6" />}
+                    <div className={`flex h-12 w-12 items-center justify-center rounded-2xl overflow-hidden ${isAdmin ? 'bg-rose-500/15 text-rose-500' : 'bg-white border border-slate-200 dark:border-white/10'}`}>
+                      {isAdmin ? (
+                        <ShieldCheck className="h-6 w-6" />
+                      ) : view === 'recover' || view === 'reset-password' ? (
+                        <LockKeyhole className="h-6 w-6 text-cyan-700 dark:text-cyan-300" />
+                      ) : (
+                        <img src="/images/washpilot-mark.png" alt="" className="h-full w-full object-contain p-0.5" />
+                      )}
                     </div>
                     <div>
-                      <p className="font-display text-xs font-extrabold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400">{isAdmin ? 'Console plateforme' : 'IvoireWash ERP'}</p>
+                      <p className="font-display text-xs font-extrabold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400">{isAdmin ? 'Console plateforme' : 'WashPilot ERP'}</p>
                       <h1 className="mt-1 font-display text-xl font-extrabold tracking-tight text-slate-900 dark:text-white">{title}</h1>
                     </div>
                   </div>
@@ -899,7 +905,7 @@ export function LoginView({
               </>
             )}
           </section>
-          {!isOnboarding && <p className="mt-5 text-center text-xs text-slate-400 dark:text-slate-500">IvoireWash · Gestion opérationnelle des stations de lavage</p>}
+          {!isOnboarding && <p className="mt-5 text-center text-xs text-slate-400 dark:text-slate-500">WashPilot · Gestion opérationnelle des stations de lavage</p>}
         </div>
       </main>
     </div>

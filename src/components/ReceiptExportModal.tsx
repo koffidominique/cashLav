@@ -216,7 +216,7 @@ const ReceiptPaperContent: React.FC<{
 
           <div className="pt-3 border-t border-slate-200 text-[11px] text-slate-500 flex items-center justify-between">
             <span>Paiement en espèces FCFA (XOF) uniquement</span>
-            <span>IvoireWash ERP</span>
+            <span>WashPilot ERP</span>
           </div>
         </div>
       </div>

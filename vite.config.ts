@@ -22,11 +22,11 @@ export default defineConfig(({mode}) => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
+        includeAssets: ['favicon.ico', 'icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png', 'images/washpilot-mark.png', 'images/washpilot-brand.png'],
         manifest: {
           id: '/',
-          name: 'IvoireWash ERP — Station de Lavage',
-          short_name: 'IvoireWash',
+          name: 'WashPilot — ERP Station de Lavage',
+          short_name: 'WashPilot',
           description: 'ERP de gestion de station de lavage en Côte d\'Ivoire avec caisse espèces FCFA et analytique temps réel.',
           theme_color: '#0B0F17',
           background_color: '#0B0F17',

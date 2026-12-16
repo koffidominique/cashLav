@@ -36,13 +36,14 @@ export interface StockNotificationRecord {
 const LOG_STORAGE_KEY = 'ivoirewash_stock_alerts_log_v1';
 const SOUND_PREF_KEY = 'ivoirewash_stock_sound_alerts_v1';
 const PRIORITY_SKUS = new Set(['SHAMPOO', 'MICRO']);
+const PRIORITY_NAME_RE = /shampoo|microf/i;
 
 export function evaluateInventoryItem(item: InventoryItem): EvaluatedStockAlert {
   const isCritical = item.quantityMilli <= item.minThresholdMilli;
   const urgentLimit = Math.max(0, Math.round(item.minThresholdMilli * 0.6));
   const isUrgent = item.quantityMilli === 0 || (item.minThresholdMilli > 0 && item.quantityMilli <= urgentLimit);
   const severity: StockSeverity = isUrgent ? 'URGENT' : isCritical ? 'CRITIQUE' : 'NOMINAL';
-  const isPriorityProduct = PRIORITY_SKUS.has(item.sku);
+  const isPriorityProduct = PRIORITY_SKUS.has(item.sku) || PRIORITY_NAME_RE.test(item.name);
   const ratioPercent = Math.min(
     100,
     Math.round((item.quantityMilli / Math.max(1, item.minThresholdMilli * 3)) * 100)
