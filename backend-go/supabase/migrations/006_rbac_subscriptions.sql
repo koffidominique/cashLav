@@ -4,6 +4,9 @@
 UPDATE subscription_plans SET code = 'STARTER' WHERE code = 'STARTER';
 UPDATE subscription_plans SET code = 'PRO' WHERE code IN ('BUSINESS', 'ENTERPRISE');
 
+-- Métadonnées utilisées par le DTO des offres côté application.
+ALTER TABLE subscription_plans ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT '';
+
 -- Mise à jour des rôles erp_memberships pour inclure OWNER et MANAGER
 ALTER TABLE erp_memberships DROP CONSTRAINT IF EXISTS erp_memberships_role_check;
 ALTER TABLE erp_memberships ADD CONSTRAINT erp_memberships_role_check

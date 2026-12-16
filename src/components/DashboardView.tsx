@@ -183,7 +183,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 Opérations actives · {workspace.stations.find((s) => s.id === workspace.activeStationId)?.name}
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Suivi temps réel synchronisé par événements serveur (SSE)
+                Données actualisées au chargement, après chaque opération et toutes les 30 secondes.
               </p>
             </div>
             <motion.button

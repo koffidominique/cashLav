@@ -20,7 +20,8 @@ export function SkeletonRect({ width = '100%', height = '16px', radius = '0.5rem
     <motion.div
       animate={SHIMMER.animate}
       transition={SHIMMER.transition}
-      className={`rounded-${radius} bg-slate-200 dark:bg-white/[0.06] animate-pulse erp-shimmer w-[${w}] h-[${h}]`}
+      className="bg-slate-200 dark:bg-white/[0.06] animate-pulse erp-shimmer"
+      style={{ width: w, height: h, borderRadius: radius }}
     />
   );
 }
@@ -60,7 +61,8 @@ export function SkeletonCard({ height = '120px' }: SkeletonCardProps) {
     <motion.div
       animate={SHIMMER.animate}
       transition={SHIMMER.transition}
-      className={`rounded-xl border bg-slate-50 dark:bg-[#0B0F17] border-slate-200/60 dark:border-white/[0.06] animate-pulse erp-shimmer w-full h-[${h}]`}
+      className="w-full rounded-xl border bg-slate-50 dark:bg-[#0B0F17] border-slate-200/60 dark:border-white/[0.06] animate-pulse erp-shimmer"
+      style={{ height: h }}
     />
   );
 }

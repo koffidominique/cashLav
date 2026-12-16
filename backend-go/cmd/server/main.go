@@ -17,7 +17,6 @@ import (
 	"github.com/ivoirewash/erp-backend/internal/auth"
 	"github.com/ivoirewash/erp-backend/internal/handlers"
 	_ "github.com/lib/pq"
-	_ "github.com/lib/pq"
 )
 
 func buildRouter(db *sql.DB, verifier *auth.Verifier) http.Handler {
@@ -59,13 +58,29 @@ func buildRouter(db *sql.DB, verifier *auth.Verifier) http.Handler {
 		_ = json.NewEncoder(w).Encode(map[string]any{"ready": true, "database": "ok", "auth": "supabase"})
 	})
 
-	authHandler := auth.NewAuthHandler(verifier, os.Getenv("SUPABASE_URL"), os.Getenv("SUPABASE_ANON_KEY"))
+	authMode := strings.ToLower(strings.TrimSpace(os.Getenv("AUTH_MODE")))
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("NODE_ENV")), "production") || authMode != "supabase" {
+		// Demo mode is disabled so a missing Auth/database configuration fails closed.
+		authMode = "supabase"
+	}
+	authHandler := auth.NewAuthHandlerWithConfig(
+		verifier,
+		os.Getenv("SUPABASE_URL"),
+		os.Getenv("SUPABASE_ANON_KEY"),
+		db,
+		authMode,
+		os.Getenv("SUPABASE_AUTH_REDIRECT_URL"),
+	)
 	r.Route("/api/v1/auth", func(auth chi.Router) {
 		auth.Post("/login", authHandler.Login)
 		auth.Post("/refresh", authHandler.Refresh)
 		auth.Post("/logout", authHandler.Logout)
 		auth.Get("/session", authHandler.Session)
 		auth.Get("/config", authHandler.Config)
+		auth.Post("/signup", authHandler.SignUp)
+		auth.Post("/recover", authHandler.RecoverPassword)
+		auth.Post("/password", authHandler.UpdatePassword)
+		auth.Post("/onboarding", authHandler.Onboard)
 	})
 
 	requireClient := func(next http.Handler) http.Handler {
@@ -102,12 +117,6 @@ func buildRouter(db *sql.DB, verifier *auth.Verifier) http.Handler {
 		})
 	}
 
-	if db != nil {
-		r.Group(func(legacy chi.Router) {
-			legacy.Use(verifier.Middleware)
-			handlers.NewFeatureHandler(db).RegisterRoutes(legacy)
-		})
-	}
 	features := handlers.NewFeatureHandler(db)
 
 	r.Route("/api/v1/app", func(app chi.Router) {
@@ -119,16 +128,7 @@ func buildRouter(db *sql.DB, verifier *auth.Verifier) http.Handler {
 	r.Route("/api/v1/admin", func(admin chi.Router) {
 		admin.Use(verifier.Middleware)
 		admin.Use(requireSuperAdmin)
-		admin.Get("/overview", func(w http.ResponseWriter, r *http.Request) {
-			id, _ := auth.FromContext(r.Context())
-			replyJSON(w, 200, map[string]any{
-				"status": "ok",
-				"actor":  id.Email,
-				"role":   id.Role,
-				"space":  "superadmin",
-				"message": "Console SuperAdmin - routes a venir (Phase 6)",
-			})
-		})
+		features.RegisterAdminRoutes(admin)
 	})
 
 	return r

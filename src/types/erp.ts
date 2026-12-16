@@ -741,7 +741,9 @@ export interface SuperAdminTenant {
 export interface AdminPlan {
   code: PlanCode;
   name: string;
+  description: string;
   monthlyPriceFCFA: number;
+  entitlements: PlanEntitlements;
   updatedAt: string;
 }
 

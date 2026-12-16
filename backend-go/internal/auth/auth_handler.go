@@ -1,8 +1,8 @@
 package auth
 
 import (
+	"database/sql"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -36,39 +36,58 @@ type SessionResponse struct {
 }
 
 type ConfigResponse struct {
-	Mode      string `json:"mode"`
-	Configured bool  `json:"configured"`
-	Provider  string `json:"provider"`
+	Mode              string `json:"mode"`
+	Configured        bool   `json:"configured"`
+	EmailActionsReady bool   `json:"emailActionsReady"`
+	SignupReady       bool   `json:"signupReady"`
+	Provider          string `json:"provider"`
 }
 
 type AuthHandler struct {
 	verifier    *Verifier
 	supabaseURL string
 	anonKey     string
+	db          *sql.DB
+	mode        string
+	redirectURL string
 }
 
 func NewAuthHandler(verifier *Verifier, supabaseURL, anonKey string) *AuthHandler {
+	return NewAuthHandlerWithConfig(verifier, supabaseURL, anonKey, nil, "supabase", "")
+}
+
+func NewAuthHandlerWithConfig(verifier *Verifier, supabaseURL, anonKey string, db *sql.DB, mode, redirectURL string) *AuthHandler {
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	if mode != "demo" && mode != "supabase" {
+		mode = "supabase"
+	}
 	return &AuthHandler{
 		verifier:    verifier,
-		supabaseURL: strings.TrimRight(supabaseURL, "/"),
-		anonKey:     anonKey,
+		supabaseURL: strings.TrimRight(strings.TrimSpace(supabaseURL), "/"),
+		anonKey:     strings.TrimSpace(anonKey),
+		db:          db,
+		mode:        mode,
+		redirectURL: strings.TrimSpace(redirectURL),
 	}
 }
 
 func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
-	if h.supabaseURL == "" || h.anonKey == "" {
+	if h.mode != "supabase" || h.supabaseURL == "" || h.anonKey == "" {
 		replyJSON(w, 503, map[string]string{"error": "Authentification Supabase non configuree cote serveur"})
 		return
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxAuthPayloadBytes)
 	var req LoginRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		replyJSON(w, 400, map[string]string{"error": "Payload JSON invalide"})
 		return
 	}
-	if strings.TrimSpace(req.Email) == "" || strings.TrimSpace(req.Password) == "" {
-		replyJSON(w, 400, map[string]string{"error": "E-mail et mot de passe requis"})
+	cleanEmail, validEmail := normalizeEmail(req.Email)
+	if !validEmail || strings.TrimSpace(req.Password) == "" || len(req.Password) > 256 {
+		replyJSON(w, 400, map[string]string{"error": "Adresse e-mail ou mot de passe invalide"})
 		return
 	}
+	req.Email = cleanEmail
 
 	tokenURL := h.supabaseURL + "/auth/v1/token?grant_type=password"
 	body, _ := json.Marshal(map[string]string{"email": req.Email, "password": req.Password})
@@ -112,26 +131,22 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 
 	id, err := h.verifier.Verify(supResp.AccessToken)
-	if err != nil {
-		replyJSON(w, 401, map[string]string{"error": "Jeton d'acces invalide: " + err.Error()})
+	if err != nil || (supResp.User.ID != "" && id.Subject != supResp.User.ID) {
+		replyJSON(w, 401, map[string]string{"error": "Session d'authentification invalide"})
 		return
 	}
 
-	if id.Role == "SUPERADMIN" {
-		replyJSON(w, 403, map[string]string{"error": "Utilisez l'entree /admin pour le SuperAdmin"})
-		return
-	}
-	if id.TenantID == "" {
-		replyJSON(w, 403, map[string]string{"error": "Aucune entreprise attachee a ce compte"})
+	if id.Role != "SUPERADMIN" && id.TenantID == "" {
+		replyJSON(w, 403, map[string]string{"error": "Aucune entreprise attachée à ce compte"})
 		return
 	}
 
-	expiresAt := time.Now().Unix() + supResp.ExpiresIn
-	if supResp.ExpiresIn <= 0 {
-		expiresAt = time.Now().Add(24 * time.Hour).Unix()
+	expiresAt := id.ExpiresAt
+	if expiresAt == 0 {
+		expiresAt = time.Now().Unix() + supResp.ExpiresIn
 	}
 
-	replyJSON(w, 200, LoginResponse{
+	replyLoginSession(w, LoginResponse{
 		AccessToken:  supResp.AccessToken,
 		RefreshToken: supResp.RefreshToken,
 		ExpiresAt:    expiresAt,
@@ -144,14 +159,15 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
-	if h.supabaseURL == "" || h.anonKey == "" {
+	if h.mode != "supabase" || h.supabaseURL == "" || h.anonKey == "" {
 		replyJSON(w, 503, map[string]string{"error": "Authentification Supabase non configuree cote serveur"})
 		return
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxAuthPayloadBytes)
 	var req struct {
 		RefreshToken string `json:"refreshToken"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.RefreshToken == "" {
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.RefreshToken) == "" || len(req.RefreshToken) > 4096 {
 		replyJSON(w, 400, map[string]string{"error": "Jeton de rafraîchissement requis"})
 		return
 	}
@@ -197,17 +213,17 @@ func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 	}
 
 	id, err := h.verifier.Verify(supResp.AccessToken)
-	if err != nil {
-		replyJSON(w, 401, map[string]string{"error": "Jeton d'acces invalide: " + err.Error()})
+	if err != nil || (supResp.User.ID != "" && id.Subject != supResp.User.ID) {
+		replyJSON(w, 401, map[string]string{"error": "Session d'authentification invalide"})
 		return
 	}
 
-	expiresAt := time.Now().Unix() + supResp.ExpiresIn
-	if supResp.ExpiresIn <= 0 {
-		expiresAt = time.Now().Add(24 * time.Hour).Unix()
+	expiresAt := id.ExpiresAt
+	if expiresAt == 0 {
+		expiresAt = time.Now().Unix() + supResp.ExpiresIn
 	}
 
-	replyJSON(w, 200, LoginResponse{
+	replyLoginSession(w, LoginResponse{
 		AccessToken:  supResp.AccessToken,
 		RefreshToken: supResp.RefreshToken,
 		ExpiresAt:    expiresAt,
@@ -226,10 +242,11 @@ func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
 			tokenURL := h.supabaseURL + "/auth/v1/logout"
 			reqSup, _ := http.NewRequest(http.MethodPost, tokenURL, nil)
 			reqSup.Header.Set("apikey", h.anonKey)
-			reqSup.Header.Set("Authorization", "Bearer "+h.anonKey)
-			reqSup.Header.Set("X-Supabase-Auth", authHeader)
+			reqSup.Header.Set("Authorization", authHeader)
 			client := &http.Client{Timeout: 5 * time.Second}
-			_, _ = client.Do(reqSup)
+			if resp, err := client.Do(reqSup); err == nil {
+				_ = resp.Body.Close()
+			}
 		}
 	}
 	replyJSON(w, 200, map[string]string{"ok": "true"})
@@ -243,31 +260,40 @@ func (h *AuthHandler) Session(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := h.verifier.Verify(strings.TrimPrefix(authHeader, "Bearer "))
 	if err != nil {
-		replyJSON(w, 401, map[string]string{"error": "Jeton invalide ou expire: " + err.Error()})
+		replyJSON(w, 401, map[string]string{"error": "Session invalide ou expirée"})
 		return
 	}
-	replyJSON(w, 200, SessionResponse{
+	replyJSON(w, 200, map[string]any{"session": SessionResponse{
 		Subject:   id.Subject,
 		Email:     id.Email,
 		Role:      id.Role,
 		TenantID:  id.TenantID,
 		StationID: id.StationID,
 		Stations:  id.Stations,
-		ExpiresAt: time.Now().Add(24 * time.Hour).Unix(),
+		ExpiresAt: id.ExpiresAt,
+	}})
+}
+
+func (h *AuthHandler) Config(w http.ResponseWriter, _ *http.Request) {
+	configured := h.supabaseURL != "" && h.anonKey != ""
+	mode := h.mode
+	if mode == "" {
+		mode = "demo"
+		if configured {
+			mode = "supabase"
+		}
+	}
+	replyJSON(w, 200, ConfigResponse{
+		Mode:              mode,
+		Configured:        configured,
+		EmailActionsReady: h.emailActionsReady(),
+		SignupReady:       h.signupReady(),
+		Provider:          "supabase",
 	})
 }
 
-func (h *AuthHandler) Config(w http.ResponseWriter, r *http.Request) {
-	configured := h.supabaseURL != "" && h.anonKey != ""
-	mode := "demo"
-	if configured {
-		mode = "supabase"
-	}
-	replyJSON(w, 200, ConfigResponse{
-		Mode:       mode,
-		Configured: configured,
-		Provider:   "supabase",
-	})
+func replyLoginSession(w http.ResponseWriter, session LoginResponse) {
+	replyJSON(w, http.StatusOK, map[string]any{"session": session})
 }
 
 func replyJSON(w http.ResponseWriter, status int, v any) {
@@ -275,5 +301,3 @@ func replyJSON(w http.ResponseWriter, status int, v any) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
-
-var _ = errors.New
