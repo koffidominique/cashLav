@@ -521,7 +521,7 @@ CREATE TABLE IF NOT EXISTS public.support_tickets (
     subject text NOT NULL,
     description text NOT NULL,
     category text NOT NULL,
-    priority text DEFAULT 'NORMAL'::text NOT NULL,
+    priority text DEFAULT 'NORMALE'::text NOT NULL,
     status text DEFAULT 'OPEN'::text NOT NULL,
     created_by uuid NOT NULL,
     assigned_to uuid,
@@ -831,6 +831,7 @@ ALTER TABLE public.erp_memberships DROP CONSTRAINT IF EXISTS erp_memberships_use
 
 ALTER TABLE public.idempotency_records DROP CONSTRAINT IF EXISTS idempotency_records_tenant_id_fkey, ADD CONSTRAINT idempotency_records_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES tenants(id);
 
+ALTER TABLE public.inventory_consumptions DROP CONSTRAINT IF EXISTS inventory_consumptions_order_id_fkey, ADD CONSTRAINT inventory_consumptions_order_id_fkey FOREIGN KEY (order_id) REFERENCES wash_orders(id) ON DELETE CASCADE;
 ALTER TABLE public.inventory_consumptions DROP CONSTRAINT IF EXISTS inventory_consumptions_station_id_fkey, ADD CONSTRAINT inventory_consumptions_station_id_fkey FOREIGN KEY (station_id) REFERENCES stations(id);
 ALTER TABLE public.inventory_consumptions DROP CONSTRAINT IF EXISTS inventory_consumptions_tenant_id_fkey, ADD CONSTRAINT inventory_consumptions_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES tenants(id);
 

@@ -49,17 +49,20 @@ Comparaison fichier ↔ base en production par empreintes MD5 par table
 - extensions, fonctions, triggers, index, grants et seed recopiés verbatim depuis les
   catalogues système (`pg_get_functiondef`, `pg_get_triggerdef`, `pg_get_constraintdef`, etc.).
 
-## Spécificités de la base réelle (reproduites telles quelles)
+## Corrections appliquées le 2026-12-16 (base + migrations)
 
-Ces éléments inhabituels existent **dans la base en production** ; les migrations les
-reproduisent à l'identique pour rester conformes (à corriger côté base si jugé utile,
-puis à réimporter) :
+Deux incohérences détectées lors de l'import ont été **corrigées dans la base Supabase
+puis répercutées ici** :
 
-1. `inventory_consumptions.order_id` référence visiblement une commande mais **n'a pas de
-   clé étrangère** (contrairement à `inventory_items`, `wash_order_items`, etc.).
-2. `support_tickets.priority` a un `DEFAULT 'NORMAL'` alors que sa propre contrainte CHECK
-   n'accepte que `'BASSE'`, `'NORMALE'`, `'HAUTE'`, `'URGENTE'` — `'NORMAL'` est donc
-   refusé par la contrainte (incohérence présente en production).
+1. `support_tickets.priority` : `DEFAULT 'NORMAL'` → `DEFAULT 'NORMALE'` (la contrainte
+   CHECK n'accepte que `'BASSE'`, `'NORMALE'`, `'HAUTE'`, `'URGENTE'` — et le code Go
+   écrit déjà `'NORMALE'`).
+2. `inventory_consumptions.order_id` : ajout de la clé étrangère manquante
+   `inventory_consumptions_order_id_fkey` → `wash_orders(id) ON DELETE CASCADE`
+   (comme `wash_order_items.order_id`).
+
+Restant (non corrigé, à valider) : `inventory_consumptions.inventory_item_id` référence
+`inventory_items(id)` mais n'a pas non plus de clé étrangère.
 
 ## Rôles
 
