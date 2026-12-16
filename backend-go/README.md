@@ -1,6 +1,6 @@
 # IvoireWash ERP — API Go & Supabase
 
-Le service Go requiert **Go 1.22+** (déclaré dans `go.mod`) et utilise `chi`, `database/sql` et `lib/pq`. Les tests du sandbox ont été exécutés avec Go 1.22.10 et Go 1.23.9. Le frontend/ERP Express complet est lancé séparément depuis la racine du dépôt.
+Le service Go requiert **Go 1.22+** (déclaré dans `go.mod`) et utilise `chi`, `database/sql` et `lib/pq`. Les tests Go doivent être exécutés avec `go test ./...` dans un environnement où Go est installé ; Go n’est pas disponible dans ce sandbox. Le frontend/ERP Express complet est lancé séparément depuis la racine du dépôt.
 
 ## Démarrage et tests
 
@@ -16,12 +16,19 @@ Variables à définir dans le gestionnaire de secrets de l’hébergement, jamai
 | Variable | Usage |
 | --- | --- |
 | `SUPABASE_DB_URL` | URL PostgreSQL Supabase, avec identifiants fournis par le propriétaire du projet ; utiliser SSL (`sslmode=require`) et le pooler si nécessaire. |
-| `SUPABASE_URL` | `https://slnebsvuynumpeflnlkd.supabase.co` pour le projet connecté ; utilisé pour les clés JWKS RS256/ES256. |
+| `SUPABASE_URL` | URL du projet Supabase ; utilisée pour l'Auth et les clés JWKS RS256/ES256. |
+| `SUPABASE_ANON_KEY` | Clé publique Supabase côté serveur pour les appels Auth. Ne jamais mettre une clé secrète/service-role dans le frontend. |
+| `SUPABASE_AUTH_REDIRECT_URL` | Callback e-mail fixe pour l'inscription et la récupération ; doit aussi figurer dans la Redirect URL allowlist Supabase. |
+| `AUTH_MODE` | `supabase` requis ; le serveur force ce mode et le client refuse toute réponse `demo` afin de ne jamais afficher l’espace d’exemple comme solution de repli. |
 | `SUPABASE_JWT_SECRET` | Secret JWT Supabase legacy pour HS256 ; ne pas le remplacer par une clé `sb_publishable_` ou `sb_secret_`. Pour un projet asymétrique, configurer `SUPABASE_URL` et laisser le secret vide si aucun HS256 n’est utilisé. |
 | `PORT` | Port HTTP, par défaut `8080`. Le service écoute sur `0.0.0.0`. |
 | `CORS_ORIGINS` | Origines HTTPS autorisées, séparées par des virgules ; en production, ne pas utiliser `*`. |
 
-Migrations, dans l’ordre : `001_init.sql`, `002_multi_tenant_and_ledger.sql`, `003_sms_planning_and_auth.sql`, `004_auth_rls_and_loyalty.sql`, `005_membership_claims.sql` dans `supabase/migrations/`. Le projet `erpLav` (`slnebsvuynumpeflnlkd`, `eu-west-2`, PostgreSQL 17) a reçu ces migrations ; leur historique et les 22 tables métier ont été vérifiés via le connecteur. Les index/trigger SMS, le grand livre append-only, les RLS SMS/planning, la clé fidélité multi-tenant et le trigger des rattachements ont aussi été vérifiés.
+Migrations locales : `001_init.sql` à `009_signup_starter_plan.sql`, à examiner et appliquer dans l’ordre. `006`–`008` ajoutent le RBAC, le domaine métier et les overrides tarifaires ; `009` crée un forfait de base STARTER sans frais, limité à une station et un utilisateur, avec les options avancées désactivées. Le prix et les limites de ce forfait sont une hypothèse technique à confirmer avant production. Un audit **en lecture seule** du projet `erpLav` (`slnebsvuynumpeflnlkd`, PostgreSQL 17) a confirmé que l’historique s’arrête actuellement à `005_membership_claims`; `006`–`009` ne sont donc pas encore présentes sur le projet. Aucune migration n’a été exécutée pendant cette passe.
+
+### Rôle PostgreSQL et RLS
+
+Le backend utilise `SUPABASE_DB_URL` avec `database/sql`; le rôle configuré par ce secret n’est pas vérifiable depuis le dépôt. L’audit du projet a confirmé que `postgres` a `BYPASSRLS`, comme `service_role`; avec ces rôles, les politiques RLS ne sont pas une barrière pour l’API Go. À l’inverse, l’API ne propage pas encore `auth.jwt()` ou `app.tenant_id`/`app.station_id` dans chaque transaction : un rôle sans `BYPASSRLS` n’obtiendrait donc pas le périmètre attendu sans changement backend. Garder des filtres tenant/station explicites dans chaque requête et ne pas considérer la migration `008` comme une isolation complète de l’API avant d’avoir défini puis vérifié un rôle et un mécanisme de contexte adaptés.
 
 ## Endpoints
 
@@ -36,7 +43,11 @@ Les routes métier ci-dessus requièrent `Authorization: Bearer <token Supabase>
 
 ## Rattachements Auth
 
-Créer ou inviter les utilisateurs via Supabase Auth, puis rattacher leur UUID à l’entreprise/station via `erp_memberships`. Le trigger `005` renseigne automatiquement les claims `erp_role`, `tenant_id`, `station_id`, `station_ids` et les noms de l’entreprise/station dans `auth.users.raw_app_meta_data`. Il faut renouveler le jeton ou se reconnecter après modification. Exemple à exécuter depuis le SQL Editor en tant qu’administrateur, en remplaçant les UUID :
+Les routes `POST /api/v1/auth/signup` et `POST /api/v1/auth/recover` délèguent à Supabase Auth avec le callback serveur fixe `SUPABASE_AUTH_REDIRECT_URL`; `POST /api/v1/auth/password` applique un nouveau mot de passe à un jeton de récupération valide. Les réponses de récupération ne révèlent pas si une adresse est enregistrée. Le callback doit être autorisé dans les réglages Auth de Supabase avant d'activer ces parcours.
+
+Après confirmation de l'e-mail, `POST /api/v1/auth/onboarding` exige les jetons d'accès et de rafraîchissement Supabase. Il vérifie le compte confirmé sans consommer d'abord le jeton de rafraîchissement, crée l'entreprise et la première station (commune, adresse et téléphone facultatif) dans une transaction, puis rattache le propriétaire comme `TENANT_ADMIN` dans `erp_memberships`. Le trigger `005` synchronise les claims et l'API renouvelle ensuite la session avant de la renvoyer. La création n'accepte qu'un compte sans rattachement ERP existant; elle ne permet pas de rejoindre arbitrairement une autre entreprise. Le forfait `STARTER` doit exister (migration `009`). Les tables complémentaires `user_profiles`, `tenant_members`, `station_memberships` et `station_settings` sont initialisées seulement si elles existent (`006`). L'API Go utilise un accès PostgreSQL privilégié pour ces écritures ; le rôle effectif de `SUPABASE_DB_URL` doit être vérifié et les filtres tenant/station côté API restent indispensables.
+
+Pour un rattachement administratif manuel, créer ou inviter l'utilisateur via Supabase Auth puis rattacher son UUID via `erp_memberships`. Le trigger `005` renseigne automatiquement les claims `erp_role`, `tenant_id`, `station_id`, `station_ids` et les noms de l’entreprise/station dans `auth.users.raw_app_meta_data`. Il faut renouveler le jeton ou se reconnecter après modification. Exemple à exécuter depuis le SQL Editor en tant qu’administrateur, en remplaçant les UUID :
 
 ```sql
 INSERT INTO public.erp_memberships (user_id, tenant_id, station_id, role)

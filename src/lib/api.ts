@@ -46,21 +46,71 @@ export interface SessionContext {
 }
 
 const CACHE_KEY_PREFIX = 'washflow_workspace_cache_v2_';
+const WORKSPACE_ARRAY_FIELDS = [
+  'stations',
+  'bays',
+  'packages',
+  'options',
+  'washers',
+  'tickets',
+  'cashSessions',
+  'cashLedger',
+  'inventory',
+  'customers',
+  'smsLogs',
+  'weeklyShifts',
+  'leaveRequests',
+] as const;
+
 function cacheKey(tenantId:string,stationId:string):string { const email=storedAuth()?.email; return `${CACHE_KEY_PREFIX}${tenantId}_${stationId}${email ? `_secure_${email}` : ''}`; }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function isWorkspaceSnapshot(value: unknown): value is WorkspaceSnapshot {
+  if (!isRecord(value) || !isRecord(value.tenant) || !isRecord(value.plan)) return false;
+  if (
+    typeof value.tenant.id !== 'string' ||
+    typeof value.tenant.name !== 'string' ||
+    typeof value.tenant.status !== 'string' ||
+    typeof value.plan.name !== 'string' ||
+    !isRecord(value.plan.entitlements) ||
+    typeof value.activeStationId !== 'string' ||
+    !isRecord(value.smsConfig)
+  ) {
+    return false;
+  }
+  return WORKSPACE_ARRAY_FIELDS.every((field) => Array.isArray(value[field]));
+}
+
 export function getCachedWorkspace(tenantId: string, stationId: string): WorkspaceSnapshot | null {
+  const key = cacheKey(tenantId, stationId);
   try {
-    const raw = localStorage.getItem(cacheKey(tenantId,stationId));
-    return raw ? (JSON.parse(raw) as WorkspaceSnapshot) : null;
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+
+    const cached: unknown = JSON.parse(raw);
+    if (isWorkspaceSnapshot(cached)) return cached;
+
+    // Discard stale/corrupt snapshots instead of letting malformed local data crash the UI.
+    localStorage.removeItem(key);
+    return null;
   } catch {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // Storage may be unavailable in privacy-restricted contexts.
+    }
     return null;
   }
 }
 
 export function setCachedWorkspace(snapshot: WorkspaceSnapshot): void {
+  if (!isWorkspaceSnapshot(snapshot)) return;
   try {
     localStorage.setItem(
-      cacheKey(snapshot.tenant.id,snapshot.activeStationId),
+      cacheKey(snapshot.tenant.id, snapshot.activeStationId),
       JSON.stringify(snapshot)
     );
   } catch {
@@ -123,11 +173,24 @@ async function request<T>(
     else window.dispatchEvent(new Event('ivoirewash-auth-expired'));
   }
 
-  const data = await res.json().catch(() => ({}));
+  const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
+  const data: unknown = await res.json().catch(() => null);
   if (!res.ok) {
+    if (contentType.includes('text/html')) {
+      throw new ApiError(
+        'La route API a renvoyé la page HTML de l’application. Vérifiez le proxy /api et que le backend Go est démarré.',
+        502
+      );
+    }
+    const message = isRecord(data) && typeof data.error === 'string' ? data.error : `Erreur serveur (${res.status})`;
+    throw new ApiError(message, res.status);
+  }
+  if (data === null) {
     throw new ApiError(
-      (data as { error?: string }).error || `Erreur serveur (${res.status})`,
-      res.status
+      contentType.includes('text/html')
+        ? 'La route API a renvoyé la page HTML de l’application. Vérifiez le proxy /api et que le backend Go est démarré.'
+        : 'L’API a renvoyé une réponse vide ou non JSON.',
+      502
     );
   }
   return data as T;
@@ -135,7 +198,15 @@ async function request<T>(
 
 export async function fetchWorkspace(ctx: SessionContext): Promise<WorkspaceSnapshot> {
   const qs = ctx.stationId ? `?stationId=${encodeURIComponent(ctx.stationId)}` : '';
-  const snapshot = await request<WorkspaceSnapshot>(`/api/v1/app/workspace${qs}`, ctx);
+  const response = await request<unknown>(`/api/v1/app/workspace${qs}`, ctx);
+  const snapshot = isWorkspaceSnapshot(response)
+    ? response
+    : isRecord(response) && isWorkspaceSnapshot(response.workspace)
+      ? response.workspace
+      : null;
+  if (!snapshot) {
+    throw new ApiError('Réponse invalide du serveur : espace incomplet.', 502);
+  }
   setCachedWorkspace(snapshot);
   return snapshot;
 }
@@ -694,8 +765,8 @@ export async function listMembers(ctx: SessionContext): Promise<Member[]> {
   return request<Member[]>('/api/v1/app/members', ctx);
 }
 
-export async function createMember(ctx: SessionContext, payload: { userId: string; role: string; status?: string }): Promise<{ ok: boolean; memberId: string }> {
-  return request<{ ok: boolean; memberId: string }>('/api/v1/app/members', ctx, {
+export async function createMember(ctx: SessionContext, payload: { userId?: string; email?: string; role: string; status?: string }): Promise<{ ok: boolean; memberId: string; email?: string; message?: string }> {
+  return request<{ ok: boolean; memberId: string; email?: string; message?: string }>('/api/v1/app/members', ctx, {
     method: 'POST',
     body: payload,
     requireOnline: true,
@@ -829,7 +900,7 @@ export async function listWashOrders(ctx: SessionContext): Promise<WashOrder[]> 
   return request<WashOrder[]>('/api/v1/app/wash-orders', ctx);
 }
 
-export async function createWashOrder(ctx: SessionContext, payload: { customerId?: string; vehicleId?: string; licensePlate: string; vehicleModel: string; category: string; serviceId?: string; basePriceFCFA: number; optionsPriceFCFA?: number; discountFCFA?: number }): Promise<{ ok: boolean; id: string; orderNumber: string; totalFCFA: number }> {
+export async function createWashOrder(ctx: SessionContext, payload: { customerId?: string; vehicleId?: string; licensePlate: string; vehicleModel: string; category: string; serviceId: string }): Promise<{ ok: boolean; id: string; orderNumber: string; totalFCFA: number }> {
   return request<{ ok: boolean; id: string; orderNumber: string; totalFCFA: number }>('/api/v1/app/wash-orders', ctx, {
     method: 'POST',
     body: payload,
@@ -883,7 +954,7 @@ export async function adminListPlans(ctx: SessionContext): Promise<AdminPlan[]> 
   return request<AdminPlan[]>('/api/v1/admin/plans', ctx);
 }
 
-export async function adminUpdatePlan(ctx: SessionContext, planCode: PlanCode, payload: { monthlyPriceFCFA: number }): Promise<{ ok: boolean }> {
+export async function adminUpdatePlan(ctx: SessionContext, planCode: PlanCode, payload: { description?: string; monthlyPriceFCFA?: number; entitlements?: PlanEntitlements }): Promise<{ ok: boolean }> {
   return request<{ ok: boolean }>(`/api/v1/admin/plans/${planCode}`, ctx, {
     method: 'PATCH',
     body: payload,

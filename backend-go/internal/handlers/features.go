@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math/rand"
 	"net/http"
+	"net/mail"
 	"regexp"
 	"strings"
 	"time"
@@ -21,6 +22,15 @@ import (
 type FeatureHandler struct{ db *sql.DB }
 
 func NewFeatureHandler(db *sql.DB) *FeatureHandler { return &FeatureHandler{db: db} }
+
+func canManageTenantMembers(role string) bool {
+	return role == "OWNER" || role == "TENANT_ADMIN"
+}
+
+func canViewTenantMembers(role string) bool {
+	return canManageTenantMembers(role) || role == "MANAGER" || role == "SUPERADMIN"
+}
+
 func (h *FeatureHandler) RegisterRoutes(r chi.Router) {
 	r.Get("/workspace", h.Workspace)
 	r.Get("/sms/config", h.Config)
@@ -55,12 +65,6 @@ func (h *FeatureHandler) RegisterRoutes(r chi.Router) {
 	r.Patch("/settings/bays/{id}", h.SettingsUpdateBay)
 	r.Put("/settings/tariffs", h.SettingsTariffs)
 	r.Post("/reset-demo", h.ResetDemo)
-	r.Get("/overview", h.AdminOverview)
-	r.Put("/plans/{code}", h.UpdatePlanConfig)
-	r.Post("/tenants", h.CreateTenantAdmin)
-	r.Patch("/tenants/{id}/status", h.SetTenantStatus)
-	r.Patch("/tenants/{id}/plan", h.SetTenantPlan)
-	r.Post("/subscription-payments", h.RecordSubscriptionPayment)
 	r.Get("/members", h.ListMembers)
 	r.Post("/members", h.CreateMember)
 	r.Patch("/members/{id}", h.UpdateMember)
@@ -88,18 +92,29 @@ func (h *FeatureHandler) RegisterRoutes(r chi.Router) {
 	r.Post("/subscription/requests", h.CreateSubscriptionRequest)
 	r.Post("/subscription/renewal-requests", h.CreateSubscriptionRenewalRequest)
 	r.Post("/subscription/upgrade-requests", h.CreateSubscriptionUpgradeRequest)
-	r.Get("/admin/tenants", h.AdminListTenants)
-	r.Get("/admin/plans", h.AdminListPlans)
-	r.Patch("/admin/plans/{id}", h.AdminUpdatePlan)
-	r.Get("/admin/subscription-requests", h.AdminListSubscriptionRequests)
-	r.Post("/admin/subscription-requests/{id}/approve", h.AdminApproveSubscriptionRequest)
-	r.Post("/admin/subscription-requests/{id}/reject", h.AdminRejectSubscriptionRequest)
-	r.Post("/admin/subscriptions/{id}/renew", h.AdminRenewSubscription)
-	r.Patch("/admin/subscriptions/{id}/plan", h.AdminChangeSubscriptionPlan)
-	r.Get("/admin/support/tickets", h.AdminListSupportTickets)
 	r.Post("/support/tickets", h.CreateSupportTicket)
 	r.Get("/support/tickets", h.ListSupportTickets)
-	r.Post("/admin/support/tickets/{id}/messages", h.AdminAddSupportMessage)
+}
+
+// RegisterAdminRoutes mounts only platform-wide operations. The router that calls
+// this method must apply the SuperAdmin authentication middleware.
+func (h *FeatureHandler) RegisterAdminRoutes(r chi.Router) {
+	r.Get("/overview", h.AdminOverview)
+	r.Get("/tenants", h.AdminListTenants)
+	r.Post("/tenants", h.CreateTenantAdmin)
+	r.Patch("/tenants/{id}/status", h.SetTenantStatus)
+	r.Patch("/tenants/{id}/plan", h.SetTenantPlan)
+	r.Get("/plans", h.AdminListPlans)
+	r.Put("/plans/{code}", h.UpdatePlanConfig)
+	r.Patch("/plans/{id}", h.AdminUpdatePlan)
+	r.Post("/subscription-payments", h.RecordSubscriptionPayment)
+	r.Get("/subscription-requests", h.AdminListSubscriptionRequests)
+	r.Post("/subscription-requests/{id}/approve", h.AdminApproveSubscriptionRequest)
+	r.Post("/subscription-requests/{id}/reject", h.AdminRejectSubscriptionRequest)
+	r.Post("/subscriptions/{id}/renew", h.AdminRenewSubscription)
+	r.Patch("/subscriptions/{id}/plan", h.AdminChangeSubscriptionPlan)
+	r.Get("/support/tickets", h.AdminListSupportTickets)
+	r.Post("/support/tickets/{id}/messages", h.AdminAddSupportMessage)
 }
 func reply(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -122,6 +137,15 @@ func (h *FeatureHandler) scope(w http.ResponseWriter, r *http.Request) (auth.Ide
 		fail(w, 401, errors.New("Authentification requise"))
 		return id, "", "", false
 	}
+	if h.db == nil {
+		fail(w, 503, errors.New("PostgreSQL non configuré"))
+		return id, "", "", false
+	}
+	// Les routes SuperAdmin ne portent pas de station ou tenant dans les claims.
+	// Elles sont déjà isolées sous /api/v1/admin par le middleware dédié.
+	if id.Role == "SUPERADMIN" {
+		return id, "", "", true
+	}
 	tenant, station, err := id.Scope(r.Header.Get("X-Tenant-Id"), r.Header.Get("X-Station-Id"))
 	if err != nil {
 		fail(w, 403, err)
@@ -133,10 +157,6 @@ func (h *FeatureHandler) scope(w http.ResponseWriter, r *http.Request) (auth.Ide
 	}
 	if _, err = uuid.Parse(station); err != nil {
 		fail(w, 400, errors.New("Identifiant station invalide"))
-		return id, "", "", false
-	}
-	if h.db == nil {
-		fail(w, 503, errors.New("PostgreSQL non configuré"))
 		return id, "", "", false
 	}
 	var exists bool
@@ -323,6 +343,11 @@ type sqlExecutor interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
+type sqlQueryExecutor interface {
+	sqlExecutor
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
 func (h *FeatureHandler) dispatch(ctx context.Context, tenant, station, actor string, c SMSConfig, phone, client, body, trigger string, ticket *Ticket) (SMSLog, error) {
 	return h.dispatchOn(ctx, h.db, tenant, station, actor, c, phone, client, body, trigger, ticket)
 }
@@ -439,12 +464,13 @@ func (h *FeatureHandler) Send(w http.ResponseWriter, r *http.Request) {
 
 type Ticket struct {
 	ID, Number, Plate, Model, Client, Phone, Station, Status, Bay, Washer string
-	Total                                                                 int
+	Category                                                               string `json:"-"`
+	Total                                                                  int
 }
 
 func (h *FeatureHandler) ticket(ctx context.Context, tenant, station, id string) (*Ticket, error) {
 	var t Ticket
-	err := h.db.QueryRowContext(ctx, `SELECT t.id::text,t.ticket_number,t.license_plate,t.vehicle_model,t.client_name,t.client_phone,s.name,t.status,t.total_fcfa,COALESCE(t.bay_id,''),COALESCE(t.washer_id::text,'') FROM wash_tickets t JOIN stations s ON s.id=t.station_id WHERE t.id=$1 AND t.tenant_id=$2 AND t.station_id=$3`, id, tenant, station).Scan(&t.ID, &t.Number, &t.Plate, &t.Model, &t.Client, &t.Phone, &t.Station, &t.Status, &t.Total, &t.Bay, &t.Washer)
+	err := h.db.QueryRowContext(ctx, `SELECT t.id::text,t.ticket_number,t.license_plate,t.vehicle_model,t.category,t.client_name,t.client_phone,s.name,t.status,t.total_fcfa,COALESCE(t.bay_id,''),COALESCE(t.washer_id::text,'') FROM wash_tickets t JOIN stations s ON s.id=t.station_id WHERE t.id=$1 AND t.tenant_id=$2 AND t.station_id=$3`, id, tenant, station).Scan(&t.ID, &t.Number, &t.Plate, &t.Model, &t.Category, &t.Client, &t.Phone, &t.Station, &t.Status, &t.Total, &t.Bay, &t.Washer)
 	return &t, err
 }
 func (h *FeatureHandler) OrderStatus(w http.ResponseWriter, r *http.Request) {
@@ -467,7 +493,7 @@ func (h *FeatureHandler) OrderStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	var t Ticket
-	err = tx.QueryRowContext(r.Context(), `SELECT t.id::text,t.ticket_number,t.license_plate,t.vehicle_model,t.client_name,t.client_phone,s.name,t.status,t.total_fcfa,COALESCE(t.bay_id,''),COALESCE(t.washer_id::text,'') FROM wash_tickets t JOIN stations s ON s.id=t.station_id WHERE t.id=$1 AND t.tenant_id=$2 AND t.station_id=$3 FOR UPDATE OF t`, chi.URLParam(r, "id"), tenant, station).Scan(&t.ID, &t.Number, &t.Plate, &t.Model, &t.Client, &t.Phone, &t.Station, &t.Status, &t.Total, &t.Bay, &t.Washer)
+	err = tx.QueryRowContext(r.Context(), `SELECT t.id::text,t.ticket_number,t.license_plate,t.vehicle_model,t.category,t.client_name,t.client_phone,s.name,t.status,t.total_fcfa,COALESCE(t.bay_id,''),COALESCE(t.washer_id::text,'') FROM wash_tickets t JOIN stations s ON s.id=t.station_id WHERE t.id=$1 AND t.tenant_id=$2 AND t.station_id=$3 FOR UPDATE OF t`, chi.URLParam(r, "id"), tenant, station).Scan(&t.ID, &t.Number, &t.Plate, &t.Model, &t.Category, &t.Client, &t.Phone, &t.Station, &t.Status, &t.Total, &t.Bay, &t.Washer)
 	if err != nil {
 		fail(w, 404, errors.New("Ticket introuvable"))
 		return
@@ -994,32 +1020,75 @@ type WSWorkspace struct {
 }
 
 type WSTenant struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Slug        string `json:"slug"`
-	PlanCode    string `json:"planCode"`
-	Status      string `json:"status"`
-	OwnerEmail  string `json:"ownerEmail"`
-	CreatedAt   string `json:"createdAt"`
+	ID                 string `json:"id"`
+	Name               string `json:"name"`
+	Slug               string `json:"slug"`
+	PlanCode           string `json:"planCode"`
+	Status             string `json:"status"`
+	OwnerEmail         string `json:"ownerEmail"`
+	SubscriptionEndsAt string `json:"subscriptionEndsAt"`
+	CreatedAt          string `json:"createdAt"`
+}
+
+type WSPlanEntitlements struct {
+	MaxStations                int  `json:"maxStations"`
+	MaxUsers                   int  `json:"maxUsers"`
+	AllowCrossStationAnalytics bool `json:"allowCrossStationAnalytics"`
+	AllowInventoryModule       bool `json:"allowInventoryModule"`
+	AllowLoyaltyCRM            bool `json:"allowLoyaltyCRM"`
+	AllowCompensatingRefunds   bool `json:"allowCompensatingRefunds"`
 }
 
 type WSPlan struct {
-	Code             string `json:"code"`
-	Name             string `json:"name"`
-	Description      string `json:"description"`
-	MonthlyPriceFCFA int    `json:"monthlyPriceFCFA"`
-	UpdatedAt        string `json:"updatedAt"`
+	Code             string              `json:"code"`
+	Name             string              `json:"name"`
+	Description      string              `json:"description"`
+	MonthlyPriceFCFA int                 `json:"monthlyPriceFCFA"`
+	Entitlements     WSPlanEntitlements  `json:"entitlements"`
+	UpdatedAt        string              `json:"updatedAt"`
+}
+
+func decodePlanEntitlements(raw []byte) WSPlanEntitlements {
+	entitlements := WSPlanEntitlements{MaxStations: 1, MaxUsers: 1}
+	var fields map[string]json.RawMessage
+	if len(raw) == 0 || json.Unmarshal(raw, &fields) != nil {
+		return entitlements
+	}
+	readInt := func(target *int, keys ...string) {
+		for _, key := range keys {
+			if value, ok := fields[key]; ok && json.Unmarshal(value, target) == nil {
+				return
+			}
+		}
+	}
+	readBool := func(target *bool, keys ...string) {
+		for _, key := range keys {
+			if value, ok := fields[key]; ok && json.Unmarshal(value, target) == nil {
+				return
+			}
+		}
+	}
+	readInt(&entitlements.MaxStations, "maxStations", "max_stations")
+	readInt(&entitlements.MaxUsers, "maxUsers", "max_users")
+	readBool(&entitlements.AllowCrossStationAnalytics, "allowCrossStationAnalytics", "allowCrossStationReport", "allow_cross_station_analytics", "allow_cross_station_report")
+	readBool(&entitlements.AllowInventoryModule, "allowInventoryModule", "allow_inventory_module")
+	readBool(&entitlements.AllowLoyaltyCRM, "allowLoyaltyCRM", "allow_loyalty_crm")
+	readBool(&entitlements.AllowCompensatingRefunds, "allowCompensatingRefunds", "allow_compensating_refunds")
+	return entitlements
 }
 
 type WSStation struct {
-	ID        string `json:"id"`
-	TenantID  string `json:"tenantId"`
-	Code      string `json:"code"`
-	Name      string `json:"name"`
-	Commune   string `json:"commune"`
-	Address   string `json:"address"`
-	IsActive  bool   `json:"isActive"`
-	CreatedAt string `json:"createdAt"`
+	ID                       string `json:"id"`
+	TenantID                 string `json:"tenantId"`
+	Code                     string `json:"code"`
+	Name                     string `json:"name"`
+	Commune                  string `json:"commune"`
+	Address                  string `json:"address"`
+	Phone                    string `json:"phone,omitempty"`
+	ReceiptFooter            string `json:"receiptFooter,omitempty"`
+	DefaultOpeningFloatFCFA  int    `json:"defaultOpeningFloatFCFA,omitempty"`
+	IsActive                 bool   `json:"isActive"`
+	CreatedAt                string `json:"createdAt"`
 }
 
 type WSBay struct {
@@ -1032,15 +1101,15 @@ type WSBay struct {
 }
 
 type WSPackage struct {
-	ID               string            `json:"id"`
-	Name             string            `json:"name"`
-	Description      string            `json:"description"`
-	DurationMinutes  int               `json:"durationMinutes"`
-	CommissionRate   float64           `json:"commissionRate"`
-	PricesFCFA       map[string]int    `json:"pricesFCFA"`
-	ShampooML        int               `json:"shampooMl"`
-	WaxML            int               `json:"waxMl"`
-	RimCleanerML     int               `json:"rimCleanerMl"`
+	ID                   string         `json:"id"`
+	Name                 string         `json:"name"`
+	Description          string         `json:"description"`
+	DurationMinutes      int            `json:"durationMinutes"`
+	CommissionRatePercent float64       `json:"commissionRatePercent"`
+	PricesFCFA           map[string]int `json:"pricesFCFA"`
+	ShampooML            int            `json:"shampooMl"`
+	WaxML                int            `json:"waxMl"`
+	RimCleanerML         int            `json:"rimCleanerMl"`
 }
 
 type WSOption struct {
@@ -1193,29 +1262,31 @@ func (h *FeatureHandler) Workspace(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
 	var tenantRow WSTenant
-	err := h.db.QueryRowContext(ctx, `SELECT id::text,name,slug,plan_code,status,owner_email,to_char(created_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM tenants WHERE id=$1`, tenant).Scan(&tenantRow.ID, &tenantRow.Name, &tenantRow.Slug, &tenantRow.PlanCode, &tenantRow.Status, &tenantRow.OwnerEmail, &tenantRow.CreatedAt)
+	err := h.db.QueryRowContext(ctx, `SELECT t.id::text,t.name,t.slug,t.plan_code,t.status,t.owner_email,COALESCE((SELECT to_char(s.ends_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM subscriptions s WHERE s.tenant_id=t.id ORDER BY s.ends_at DESC LIMIT 1),''),to_char(t.created_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM tenants t WHERE t.id=$1`, tenant).Scan(&tenantRow.ID, &tenantRow.Name, &tenantRow.Slug, &tenantRow.PlanCode, &tenantRow.Status, &tenantRow.OwnerEmail, &tenantRow.SubscriptionEndsAt, &tenantRow.CreatedAt)
 	if err != nil {
 		fail(w, 500, err)
 		return
 	}
 
 	var planRow WSPlan
-	err = h.db.QueryRowContext(ctx, `SELECT code,name,COALESCE(description,''),COALESCE(monthly_price_fcfa,0),to_char(updated_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM subscription_plans WHERE code=$1`, tenantRow.PlanCode).Scan(&planRow.Code, &planRow.Name, &planRow.Description, &planRow.MonthlyPriceFCFA, &planRow.UpdatedAt)
+	var planEntitlements []byte
+	err = h.db.QueryRowContext(ctx, `SELECT code,name,COALESCE(description,''),COALESCE(monthly_price_fcfa,0),entitlements,to_char(updated_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM subscription_plans WHERE code=$1`, tenantRow.PlanCode).Scan(&planRow.Code, &planRow.Name, &planRow.Description, &planRow.MonthlyPriceFCFA, &planEntitlements, &planRow.UpdatedAt)
 	if err != nil {
 		fail(w, 500, err)
 		return
 	}
+	planRow.Entitlements = decodePlanEntitlements(planEntitlements)
 
-	rows, err := h.db.QueryContext(ctx, `SELECT id::text,tenant_id::text,code,name,commune,COALESCE(address,''),is_active,to_char(created_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM stations WHERE tenant_id=$1 ORDER BY name`, tenant)
+	rows, err := h.db.QueryContext(ctx, `SELECT st.id::text,st.tenant_id::text,st.code,st.name,st.commune,COALESCE(st.address,''),COALESCE(ss.phone,''),COALESCE(ss.receipt_footer,''),COALESCE(ss.default_opening_float_fcfa,0),st.is_active,to_char(st.created_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM stations st LEFT JOIN station_settings ss ON ss.station_id=st.id WHERE st.tenant_id=$1 ORDER BY st.name`, tenant)
 	if err != nil {
 		fail(w, 500, err)
 		return
 	}
 	defer rows.Close()
-	var stations []WSStation
+	stations := make([]WSStation, 0)
 	for rows.Next() {
 		var s WSStation
-		if err := rows.Scan(&s.ID, &s.TenantID, &s.Code, &s.Name, &s.Commune, &s.Address, &s.IsActive, &s.CreatedAt); err != nil {
+		if err := rows.Scan(&s.ID, &s.TenantID, &s.Code, &s.Name, &s.Commune, &s.Address, &s.Phone, &s.ReceiptFooter, &s.DefaultOpeningFloatFCFA, &s.IsActive, &s.CreatedAt); err != nil {
 			fail(w, 500, err)
 			return
 		}
@@ -1235,7 +1306,7 @@ func (h *FeatureHandler) Workspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rows.Close()
-	var bays []WSBay
+	bays := make([]WSBay, 0)
 	for rows.Next() {
 		var b WSBay
 		if err := rows.Scan(&b.ID, &b.Name, &b.BayType, &b.Status, &b.CurrentTicketID, &b.UpdatedAt); err != nil {
@@ -1245,23 +1316,28 @@ func (h *FeatureHandler) Workspace(w http.ResponseWriter, r *http.Request) {
 		bays = append(bays, b)
 	}
 
-	rows, err = h.db.QueryContext(ctx, `SELECT id,name,description,duration_minutes,commission_rate,prices_fcfa,shampoo_ml,wax_ml,rim_cleaner_ml FROM service_packages ORDER BY name`, )
+	rows, err = h.db.QueryContext(ctx, `SELECT p.id,p.name,p.description,COALESCE(tps.duration_minutes,p.duration_minutes),COALESCE(tps.commission_rate,p.commission_rate),COALESCE(tps.prices_fcfa,p.prices_fcfa),p.shampoo_ml,p.wax_ml,p.rim_cleaner_ml FROM service_packages p LEFT JOIN tenant_service_package_settings tps ON tps.package_id=p.id AND tps.tenant_id=$1 ORDER BY p.name`, tenant)
 	if err != nil {
 		fail(w, 500, err)
 		return
 	}
 	defer rows.Close()
-	var packages []WSPackage
+	packages := make([]WSPackage, 0)
 	for rows.Next() {
 		var p WSPackage
+		var storedRate float64
 		var prices []byte
-		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.DurationMinutes, &p.CommissionRate, &prices, &p.ShampooML, &p.WaxML, &p.RimCleanerML); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.DurationMinutes, &storedRate, &prices, &p.ShampooML, &p.WaxML, &p.RimCleanerML); err != nil {
 			fail(w, 500, err)
 			return
 		}
+		p.CommissionRatePercent = domain.CommissionRatePercent(storedRate)
 		if err := json.Unmarshal(prices, &p.PricesFCFA); err != nil {
 			fail(w, 500, err)
 			return
+		}
+		if p.PricesFCFA == nil {
+			p.PricesFCFA = map[string]int{}
 		}
 		packages = append(packages, p)
 	}
@@ -1272,7 +1348,7 @@ func (h *FeatureHandler) Workspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rows.Close()
-	var inventory []WSInventory
+	inventory := make([]WSInventory, 0)
 	for rows.Next() {
 		var inv WSInventory
 		if err := rows.Scan(&inv.ID, &inv.Name, &inv.Quantity, &inv.MinThreshold, &inv.UnitCostFCFA, &inv.UpdatedAt); err != nil {
@@ -1288,7 +1364,7 @@ func (h *FeatureHandler) Workspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rows.Close()
-	var washers []WSWasher
+	washers := make([]WSWasher, 0)
 	for rows.Next() {
 		var washerRow WSWasher
 		if err := rows.Scan(&washerRow.ID, &washerRow.FullName, &washerRow.Phone, &washerRow.Specialty, &washerRow.Status, &washerRow.TeamRole, &washerRow.RotationGroup); err != nil {
@@ -1304,7 +1380,7 @@ func (h *FeatureHandler) Workspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rows.Close()
-	var tickets []WSTicket
+	tickets := make([]WSTicket, 0)
 	for rows.Next() {
 		var t WSTicket
 		var opts []byte
@@ -1322,7 +1398,7 @@ func (h *FeatureHandler) Workspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rows.Close()
-	var ledger []WSCashLedger
+	ledger := make([]WSCashLedger, 0)
 	for rows.Next() {
 		var l WSCashLedger
 		if err := rows.Scan(&l.ID, &l.SessionID, &l.TicketID, &l.EntryType, &l.Direction, &l.AmountFCFA, &l.CashReceivedFCFA, &l.ChangeReturnedFCFA, &l.Reason, &l.IdempotencyKey, &l.OperatorName, &l.CreatedAt); err != nil {
@@ -1338,7 +1414,7 @@ func (h *FeatureHandler) Workspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rows.Close()
-	var sessions []WSCashSession
+	sessions := make([]WSCashSession, 0)
 	for rows.Next() {
 		var s WSCashSession
 		if err := rows.Scan(&s.ID, &s.OpenedAt, &s.ClosedAt, &s.OpeningFloatFCFA, &s.TotalCashInFCFA, &s.TotalCashOutFCFA, &s.ExpectedCashFCFA, &s.CountedCashFCFA, &s.VarianceFCFA, &s.Status); err != nil {
@@ -1354,7 +1430,7 @@ func (h *FeatureHandler) Workspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rows.Close()
-	var customers []WSCustomer
+	customers := make([]WSCustomer, 0)
 	for rows.Next() {
 		var c WSCustomer
 		if err := rows.Scan(&c.LicensePlate, &c.ClientName, &c.ClientPhone, &c.VehicleModel, &c.Category, &c.WashCount, &c.TotalSpentFCFA, &c.LastVisitAt); err != nil {
@@ -1376,7 +1452,7 @@ func (h *FeatureHandler) Workspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rows.Close()
-	var smsLogs []WSSMSLog
+	smsLogs := make([]WSSMSLog, 0)
 	for rows.Next() {
 		var id_, tid, tn, plate, client, phone, carrier, prov, sender, body, trig, status, gw, rcpt, errReason, actor, created string
 		var latency, cost int
@@ -1393,7 +1469,7 @@ func (h *FeatureHandler) Workspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rows.Close()
-	var shifts []WSWeeklyShift
+	shifts := make([]WSWeeklyShift, 0)
 	for rows.Next() {
 		var s WSWeeklyShift
 		var updated time.Time
@@ -1411,7 +1487,7 @@ func (h *FeatureHandler) Workspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rows.Close()
-	var leaves []WSLeaveRequest
+	leaves := make([]WSLeaveRequest, 0)
 	for rows.Next() {
 		var l WSLeaveRequest
 		var created time.Time
@@ -1430,7 +1506,7 @@ func (h *FeatureHandler) Workspace(w http.ResponseWriter, r *http.Request) {
 		ActiveStation: activeStationID,
 		Bays:          bays,
 		Packages:      packages,
-		Options:       nil,
+		Options:       []WSOption{},
 		Washers:       washers,
 		Tickets:       tickets,
 		CashSessions:  sessions,
@@ -1457,8 +1533,8 @@ func (h *FeatureHandler) CashOpen(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &in) {
 		return
 	}
-	if in.OpeningFloatFCFA < 0 {
-		fail(w, 400, errors.New("Fond de caisse invalide"))
+	if in.OpeningFloatFCFA <= 0 {
+		fail(w, 400, errors.New("Fond de caisse doit être strictement positif"))
 		return
 	}
 	idemKey := r.Header.Get("Idempotency-Key")
@@ -1466,8 +1542,11 @@ func (h *FeatureHandler) CashOpen(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, errors.New("Clé d'idempotence requise"))
 		return
 	}
-	if cached, err := h.getCachedIdempotency(r.Context(), tenant, idemKey); err == nil {
+	if cached, err := h.getCachedIdempotency(r.Context(), tenant, idemKey, "/api/v1/app/cash/open"); err == nil {
 		reply(w, 200, cached)
+		return
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		fail(w, 500, err)
 		return
 	}
 	tx, err := h.db.BeginTx(r.Context(), nil)
@@ -1476,6 +1555,12 @@ func (h *FeatureHandler) CashOpen(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
+	var lockedStation string
+	err = tx.QueryRowContext(r.Context(), `SELECT id::text FROM stations WHERE id=$1 AND tenant_id=$2 FOR UPDATE`, station, tenant).Scan(&lockedStation)
+	if err != nil {
+		fail(w, 409, errors.New("Station introuvable pour l'ouverture de caisse"))
+		return
+	}
 	var existing string
 	err = tx.QueryRowContext(r.Context(), `SELECT id::text FROM cash_sessions WHERE status='OUVERTE' AND tenant_id=$1 AND station_id=$2 LIMIT 1`, tenant, station).Scan(&existing)
 	if err == nil {
@@ -1500,7 +1585,10 @@ func (h *FeatureHandler) CashOpen(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := map[string]any{"ok": true, "sessionId": sid, "openingFloatFCFA": in.OpeningFloatFCFA, "status": "OUVERTE", "openedAt": now.Format(time.RFC3339)}
-	h.recordIdempotency(r.Context(), tenant, idemKey, "/api/v1/app/cash/open", resp)
+	if err := h.recordIdempotency(r.Context(), tx, tenant, idemKey, "/api/v1/app/cash/open", resp); err != nil {
+		failIdempotency(w, err)
+		return
+	}
 	if err = tx.Commit(); err != nil {
 		fail(w, 500, err)
 		return
@@ -1527,8 +1615,11 @@ func (h *FeatureHandler) CashPayment(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, errors.New("Clé d'idempotence requise"))
 		return
 	}
-	if cached, err := h.getCachedIdempotency(r.Context(), tenant, idemKey); err == nil {
+	if cached, err := h.getCachedIdempotency(r.Context(), tenant, idemKey, "/api/v1/app/cash/payments"); err == nil {
 		reply(w, 200, cached)
+		return
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		fail(w, 500, err)
 		return
 	}
 	tx, err := h.db.BeginTx(r.Context(), nil)
@@ -1539,13 +1630,13 @@ func (h *FeatureHandler) CashPayment(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	var sessionID string
 	var openingFloat, totalIn, totalOut int
-	err = tx.QueryRowContext(r.Context(), `SELECT id::text,opening_float_fcfa,total_cash_in_fcfa,total_cash_out_fcfa FROM cash_sessions WHERE status='OUVERTE' AND tenant_id=$1 AND station_id=$2 ORDER BY opened_at DESC LIMIT 1`, tenant, station).Scan(&sessionID, &openingFloat, &totalIn, &totalOut)
+	err = tx.QueryRowContext(r.Context(), `SELECT id::text,opening_float_fcfa,total_cash_in_fcfa,total_cash_out_fcfa FROM cash_sessions WHERE status='OUVERTE' AND tenant_id=$1 AND station_id=$2 ORDER BY opened_at DESC LIMIT 1 FOR UPDATE`, tenant, station).Scan(&sessionID, &openingFloat, &totalIn, &totalOut)
 	if err != nil {
 		fail(w, 409, errors.New("Aucune caisse ouverte pour cette station"))
 		return
 	}
 	var t Ticket
-	err = tx.QueryRowContext(r.Context(), `SELECT t.id::text,t.ticket_number,t.license_plate,t.vehicle_model,t.client_name,t.client_phone,s.name,t.status,t.total_fcfa,COALESCE(t.bay_id,''),COALESCE(t.washer_id::text,'') FROM wash_tickets t JOIN stations s ON s.id=t.station_id WHERE t.id=$1 AND t.tenant_id=$2 AND t.station_id=$3 FOR UPDATE OF t`, in.TicketID, tenant, station).Scan(&t.ID, &t.Number, &t.Plate, &t.Model, &t.Client, &t.Phone, &t.Station, &t.Status, &t.Total, &t.Bay, &t.Washer)
+	err = tx.QueryRowContext(r.Context(), `SELECT t.id::text,t.ticket_number,t.license_plate,t.vehicle_model,t.category,t.client_name,t.client_phone,s.name,t.status,t.total_fcfa,COALESCE(t.bay_id,''),COALESCE(t.washer_id::text,'') FROM wash_tickets t JOIN stations s ON s.id=t.station_id WHERE t.id=$1 AND t.tenant_id=$2 AND t.station_id=$3 FOR UPDATE OF t`, in.TicketID, tenant, station).Scan(&t.ID, &t.Number, &t.Plate, &t.Model, &t.Category, &t.Client, &t.Phone, &t.Station, &t.Status, &t.Total, &t.Bay, &t.Washer)
 	if err != nil {
 		fail(w, 404, errors.New("Ticket introuvable"))
 		return
@@ -1558,6 +1649,10 @@ func (h *FeatureHandler) CashPayment(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, errors.New("Montant reçu insuffisant"))
 		return
 	}
+	if t.Total == 0 && in.CashReceivedFCFA != 0 {
+		fail(w, 400, errors.New("Aucun montant espèces ne doit être remis pour un ticket gratuit"))
+		return
+	}
 	now := time.Now().UTC()
 	change := in.CashReceivedFCFA - t.Total
 	_, err = tx.ExecContext(r.Context(), `UPDATE wash_tickets SET status='PAYE_ESPECES',cash_received_fcfa=$2,change_returned_fcfa=$3,paid_at=$4 WHERE id=$5 AND tenant_id=$6 AND station_id=$7`, t.ID, in.CashReceivedFCFA, change, now, in.TicketID, tenant, station)
@@ -1566,13 +1661,29 @@ func (h *FeatureHandler) CashPayment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if t.Bay != "" {
-		_, _ = tx.ExecContext(r.Context(), `UPDATE wash_bays SET status='LIBRE',current_ticket_id=NULL,updated_at=NOW() WHERE id=$1 AND current_ticket_id=$2 AND tenant_id=$3 AND station_id=$4`, t.Bay, t.ID, tenant, station)
+		if _, err = tx.ExecContext(r.Context(), `UPDATE wash_bays SET status='LIBRE',current_ticket_id=NULL,updated_at=NOW() WHERE id=$1 AND current_ticket_id=$2 AND tenant_id=$3 AND station_id=$4`, t.Bay, t.ID, tenant, station); err != nil {
+			fail(w, 500, err)
+			return
+		}
 	}
 	lid := uuid.NewString()
-	_, err = tx.ExecContext(r.Context(), `INSERT INTO cash_ledger_entries(id,tenant_id,station_id,session_id,ticket_id,entry_type,direction,amount_fcfa,cash_received_fcfa,change_returned_fcfa,reason,idempotency_key,operator_name) VALUES($1,$2,$3,$4,$5,'PAYMENT_IN','IN',$6,$7,$8,$9,$10,$11)`, lid, tenant, station, sessionID, t.ID, t.Total, in.CashReceivedFCFA, change, fmt.Sprintf("Encaissement espèces %s (%s)", t.Number, t.Plate), idemKey, id.Email)
+	_, err = tx.ExecContext(r.Context(), `INSERT INTO cash_ledger_entries(id,tenant_id,station_id,session_id,ticket_id,entry_type,direction,amount_fcfa,cash_received_fcfa,change_returned_fcfa,reason,idempotency_key,operator_name) SELECT $1,$2,$3,$4,$5,'PAYMENT_IN','IN',$6,$7,$8,$9,$10,$11 WHERE $6>0`, lid, tenant, station, sessionID, t.ID, t.Total, in.CashReceivedFCFA, change, fmt.Sprintf("Encaissement espèces %s (%s)", t.Number, t.Plate), idemKey, id.Email)
 	if err != nil {
 		fail(w, 500, err)
 		return
+	}
+	var planEntitlementsJSON []byte
+	err = tx.QueryRowContext(r.Context(), `SELECT p.entitlements FROM tenants t JOIN subscription_plans p ON p.code=t.plan_code WHERE t.id=$1`, tenant).Scan(&planEntitlementsJSON)
+	if err != nil {
+		fail(w, 500, err)
+		return
+	}
+	if decodePlanEntitlements(planEntitlementsJSON).AllowLoyaltyCRM {
+		_, err = tx.ExecContext(r.Context(), `INSERT INTO customers_loyalty(license_plate,client_name,client_phone,vehicle_model,category,wash_count,total_spent_fcfa,last_visit_at,tenant_id) VALUES($1,$2,$3,$4,$5,1,$6,NOW(),$7) ON CONFLICT(tenant_id,license_plate) DO UPDATE SET client_name=EXCLUDED.client_name,client_phone=EXCLUDED.client_phone,vehicle_model=EXCLUDED.vehicle_model,category=EXCLUDED.category,wash_count=customers_loyalty.wash_count+1,total_spent_fcfa=customers_loyalty.total_spent_fcfa+$6,last_visit_at=NOW()`, t.Plate, t.Client, t.Phone, t.Model, t.Category, t.Total, tenant)
+		if err != nil {
+			fail(w, 500, err)
+			return
+		}
 	}
 	newTotalIn := totalIn + t.Total
 	newExpected := openingFloat + newTotalIn - totalOut
@@ -1582,7 +1693,10 @@ func (h *FeatureHandler) CashPayment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := map[string]any{"ok": true, "ticketId": t.ID, "ticketNumber": t.Number, "totalFCFA": t.Total, "cashReceivedFCFA": in.CashReceivedFCFA, "changeReturnedFCFA": change, "sessionId": sessionID, "paidAt": now.Format(time.RFC3339)}
-	h.recordIdempotency(r.Context(), tenant, idemKey, "/api/v1/app/cash/payments", resp)
+	if err := h.recordIdempotency(r.Context(), tx, tenant, idemKey, "/api/v1/app/cash/payments", resp); err != nil {
+		failIdempotency(w, err)
+		return
+	}
 	if err = tx.Commit(); err != nil {
 		fail(w, 500, err)
 		return
@@ -1605,13 +1719,24 @@ func (h *FeatureHandler) CashRefund(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &in) {
 		return
 	}
+	if in.AmountFCFA <= 0 || strings.TrimSpace(in.Reason) == "" {
+		fail(w, 400, errors.New("Paiement d'origine, montant positif et motif requis"))
+		return
+	}
+	if _, err := uuid.Parse(in.ParentEntryID); err != nil {
+		fail(w, 400, errors.New("Identifiant de paiement d'origine invalide"))
+		return
+	}
 	idemKey := r.Header.Get("Idempotency-Key")
 	if idemKey == "" {
 		fail(w, 400, errors.New("Clé d'idempotence requise"))
 		return
 	}
-	if cached, err := h.getCachedIdempotency(r.Context(), tenant, idemKey); err == nil {
+	if cached, err := h.getCachedIdempotency(r.Context(), tenant, idemKey, "/api/v1/app/cash/refunds"); err == nil {
 		reply(w, 200, cached)
+		return
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		fail(w, 500, err)
 		return
 	}
 	tx, err := h.db.BeginTx(r.Context(), nil)
@@ -1622,20 +1747,25 @@ func (h *FeatureHandler) CashRefund(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	var sessionID string
 	var openingFloat, totalIn, totalOut int
-	err = tx.QueryRowContext(r.Context(), `SELECT id::text,opening_float_fcfa,total_cash_in_fcfa,total_cash_out_fcfa FROM cash_sessions WHERE status='OUVERTE' AND tenant_id=$1 AND station_id=$2 ORDER BY opened_at DESC LIMIT 1`, tenant, station).Scan(&sessionID, &openingFloat, &totalIn, &totalOut)
+	err = tx.QueryRowContext(r.Context(), `SELECT id::text,opening_float_fcfa,total_cash_in_fcfa,total_cash_out_fcfa FROM cash_sessions WHERE status='OUVERTE' AND tenant_id=$1 AND station_id=$2 ORDER BY opened_at DESC LIMIT 1 FOR UPDATE`, tenant, station).Scan(&sessionID, &openingFloat, &totalIn, &totalOut)
 	if err != nil {
 		fail(w, 409, errors.New("Aucune caisse ouverte pour cette station"))
 		return
 	}
 	var originalPaid int64
-	var alreadyRefunded int64
-	err = tx.QueryRowContext(r.Context(), `SELECT COALESCE(SUM(CASE WHEN entry_type='PAYMENT_IN' THEN amount_fcfa ELSE 0 END),0),COALESCE(SUM(CASE WHEN entry_type='REFUND_OUT' AND parent_entry_id=$2 THEN amount_fcfa ELSE 0 END),0) FROM cash_ledger_entries WHERE tenant_id=$1 AND station_id=$2 AND (id=$3 OR parent_entry_id=$3)`, tenant, station, in.ParentEntryID).Scan(&originalPaid, &alreadyRefunded)
+	err = tx.QueryRowContext(r.Context(), `SELECT amount_fcfa FROM cash_ledger_entries WHERE id=$1 AND tenant_id=$2 AND station_id=$3 AND entry_type='PAYMENT_IN' FOR UPDATE`, in.ParentEntryID, tenant, station).Scan(&originalPaid)
+	if errors.Is(err, sql.ErrNoRows) {
+		fail(w, 404, errors.New("Paiement d'origine introuvable"))
+		return
+	}
 	if err != nil {
 		fail(w, 500, err)
 		return
 	}
-	if originalPaid == 0 {
-		fail(w, 404, errors.New("Paiement d'origine introuvable"))
+	var alreadyRefunded int64
+	err = tx.QueryRowContext(r.Context(), `SELECT COALESCE(SUM(amount_fcfa),0) FROM cash_ledger_entries WHERE tenant_id=$1 AND station_id=$2 AND entry_type='REFUND_OUT' AND parent_entry_id=$3`, tenant, station, in.ParentEntryID).Scan(&alreadyRefunded)
+	if err != nil {
+		fail(w, 500, err)
 		return
 	}
 	if alreadyRefunded+int64(in.AmountFCFA) > originalPaid {
@@ -1656,7 +1786,10 @@ func (h *FeatureHandler) CashRefund(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := map[string]any{"ok": true, "refundId": lid, "amountFCFA": in.AmountFCFA, "sessionId": sessionID}
-	h.recordIdempotency(r.Context(), tenant, idemKey, "/api/v1/app/cash/refunds", resp)
+	if err := h.recordIdempotency(r.Context(), tx, tenant, idemKey, "/api/v1/app/cash/refunds", resp); err != nil {
+		failIdempotency(w, err)
+		return
+	}
 	if err = tx.Commit(); err != nil {
 		fail(w, 500, err)
 		return
@@ -1680,13 +1813,20 @@ func (h *FeatureHandler) CashExpense(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &in) {
 		return
 	}
+	if in.AmountFCFA <= 0 || strings.TrimSpace(in.Description) == "" {
+		fail(w, 400, errors.New("Description et montant positif requis"))
+		return
+	}
 	idemKey := r.Header.Get("Idempotency-Key")
 	if idemKey == "" {
 		fail(w, 400, errors.New("Clé d'idempotence requise"))
 		return
 	}
-	if cached, err := h.getCachedIdempotency(r.Context(), tenant, idemKey); err == nil {
+	if cached, err := h.getCachedIdempotency(r.Context(), tenant, idemKey, "/api/v1/app/cash/expenses"); err == nil {
 		reply(w, 200, cached)
+		return
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		fail(w, 500, err)
 		return
 	}
 	tx, err := h.db.BeginTx(r.Context(), nil)
@@ -1697,7 +1837,7 @@ func (h *FeatureHandler) CashExpense(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	var sessionID string
 	var openingFloat, totalIn, totalOut int
-	err = tx.QueryRowContext(r.Context(), `SELECT id::text,opening_float_fcfa,total_cash_in_fcfa,total_cash_out_fcfa FROM cash_sessions WHERE status='OUVERTE' AND tenant_id=$1 AND station_id=$2 ORDER BY opened_at DESC LIMIT 1`, tenant, station).Scan(&sessionID, &openingFloat, &totalIn, &totalOut)
+	err = tx.QueryRowContext(r.Context(), `SELECT id::text,opening_float_fcfa,total_cash_in_fcfa,total_cash_out_fcfa FROM cash_sessions WHERE status='OUVERTE' AND tenant_id=$1 AND station_id=$2 ORDER BY opened_at DESC LIMIT 1 FOR UPDATE`, tenant, station).Scan(&sessionID, &openingFloat, &totalIn, &totalOut)
 	if err != nil {
 		fail(w, 409, errors.New("Aucune caisse ouverte pour cette station"))
 		return
@@ -1716,7 +1856,10 @@ func (h *FeatureHandler) CashExpense(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := map[string]any{"ok": true, "expenseId": lid, "amountFCFA": in.AmountFCFA, "sessionId": sessionID}
-	h.recordIdempotency(r.Context(), tenant, idemKey, "/api/v1/app/cash/expenses", resp)
+	if err := h.recordIdempotency(r.Context(), tx, tenant, idemKey, "/api/v1/app/cash/expenses", resp); err != nil {
+		failIdempotency(w, err)
+		return
+	}
 	if err = tx.Commit(); err != nil {
 		fail(w, 500, err)
 		return
@@ -1745,13 +1888,20 @@ func (h *FeatureHandler) CashWasherPayouts(w http.ResponseWriter, r *http.Reques
 	if !decodeBody(w, r, &in) {
 		return
 	}
+	if len(in.Payouts) == 0 {
+		fail(w, 400, errors.New("Au moins un paiement de laveur est requis"))
+		return
+	}
 	idemKey := r.Header.Get("Idempotency-Key")
 	if idemKey == "" {
 		fail(w, 400, errors.New("Clé d'idempotence requise"))
 		return
 	}
-	if cached, err := h.getCachedIdempotency(r.Context(), tenant, idemKey); err == nil {
+	if cached, err := h.getCachedIdempotency(r.Context(), tenant, idemKey, "/api/v1/app/cash/washer-payouts"); err == nil {
 		reply(w, 200, cached)
+		return
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		fail(w, 500, err)
 		return
 	}
 	tx, err := h.db.BeginTx(r.Context(), nil)
@@ -1762,15 +1912,29 @@ func (h *FeatureHandler) CashWasherPayouts(w http.ResponseWriter, r *http.Reques
 	defer tx.Rollback()
 	var sessionID string
 	var openingFloat, totalIn, totalOut int
-	err = tx.QueryRowContext(r.Context(), `SELECT id::text,opening_float_fcfa,total_cash_in_fcfa,total_cash_out_fcfa FROM cash_sessions WHERE status='OUVERTE' AND tenant_id=$1 AND station_id=$2 ORDER BY opened_at DESC LIMIT 1`, tenant, station).Scan(&sessionID, &openingFloat, &totalIn, &totalOut)
+	err = tx.QueryRowContext(r.Context(), `SELECT id::text,opening_float_fcfa,total_cash_in_fcfa,total_cash_out_fcfa FROM cash_sessions WHERE status='OUVERTE' AND tenant_id=$1 AND station_id=$2 ORDER BY opened_at DESC LIMIT 1 FOR UPDATE`, tenant, station).Scan(&sessionID, &openingFloat, &totalIn, &totalOut)
 	if err != nil {
 		fail(w, 409, errors.New("Aucune caisse ouverte pour cette station"))
 		return
 	}
 	totalPayouts := 0
-	for _, p := range in.Payouts {
-		if p.CommissionSettledFCFA < 0 || p.TipFromDrawerFCFA < 0 {
-			fail(w, 400, errors.New("Montants de paiement invalides"))
+	for payoutIndex, p := range in.Payouts {
+		p.WasherID = strings.TrimSpace(p.WasherID)
+		if p.CommissionSettledFCFA < 0 || p.TipFromDrawerFCFA < 0 || p.CommissionSettledFCFA+p.TipFromDrawerFCFA <= 0 || p.WasherID == "" {
+			fail(w, 400, errors.New("Laveur et montant positif requis pour chaque paiement"))
+			return
+		}
+		if _, err := uuid.Parse(p.WasherID); err != nil {
+			fail(w, 400, errors.New("Identifiant de laveur invalide"))
+			return
+		}
+		var washerExists bool
+		if err := tx.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM washers WHERE id=$1 AND tenant_id=$2 AND station_id=$3)`, p.WasherID, tenant, station).Scan(&washerExists); err != nil {
+			fail(w, 500, err)
+			return
+		}
+		if !washerExists {
+			fail(w, 404, errors.New("Laveur introuvable pour cette station"))
 			return
 		}
 		totalPayouts += p.CommissionSettledFCFA + p.TipFromDrawerFCFA
@@ -1779,7 +1943,8 @@ func (h *FeatureHandler) CashWasherPayouts(w http.ResponseWriter, r *http.Reques
 		if label == "" {
 			label = fmt.Sprintf("Paiement commission %s", p.WasherID)
 		}
-		_, err = tx.ExecContext(r.Context(), `INSERT INTO cash_ledger_entries(id,tenant_id,station_id,session_id,entry_type,direction,amount_fcfa,cash_received_fcfa,change_returned_fcfa,reason,idempotency_key,operator_name) VALUES($1,$2,$3,$4,'EXPENSE_OUT','OUT',$5,0,0,$6,$7,$8)`, lid, tenant, station, sessionID, p.CommissionSettledFCFA+p.TipFromDrawerFCFA, label, idemKey, id.Email)
+		entryKey := fmt.Sprintf("%s:%d", idemKey, payoutIndex)
+		_, err = tx.ExecContext(r.Context(), `INSERT INTO cash_ledger_entries(id,tenant_id,station_id,session_id,entry_type,direction,amount_fcfa,cash_received_fcfa,change_returned_fcfa,reason,idempotency_key,operator_name) VALUES($1,$2,$3,$4,'EXPENSE_OUT','OUT',$5,0,0,$6,$7,$8)`, lid, tenant, station, sessionID, p.CommissionSettledFCFA+p.TipFromDrawerFCFA, label, entryKey, id.Email)
 		if err != nil {
 			fail(w, 500, err)
 			return
@@ -1793,7 +1958,10 @@ func (h *FeatureHandler) CashWasherPayouts(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	resp := map[string]any{"ok": true, "totalPayoutsFCFA": totalPayouts, "sessionId": sessionID}
-	h.recordIdempotency(r.Context(), tenant, idemKey, "/api/v1/app/cash/washer-payouts", resp)
+	if err := h.recordIdempotency(r.Context(), tx, tenant, idemKey, "/api/v1/app/cash/washer-payouts", resp); err != nil {
+		failIdempotency(w, err)
+		return
+	}
 	if err = tx.Commit(); err != nil {
 		fail(w, 500, err)
 		return
@@ -1814,13 +1982,20 @@ func (h *FeatureHandler) CashClose(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &in) {
 		return
 	}
+	if in.CountedCashFCFA != nil && *in.CountedCashFCFA < 0 {
+		fail(w, 400, errors.New("Le montant compté ne peut pas être négatif"))
+		return
+	}
 	idemKey := r.Header.Get("Idempotency-Key")
 	if idemKey == "" {
 		fail(w, 400, errors.New("Clé d'idempotence requise"))
 		return
 	}
-	if cached, err := h.getCachedIdempotency(r.Context(), tenant, idemKey); err == nil {
+	if cached, err := h.getCachedIdempotency(r.Context(), tenant, idemKey, "/api/v1/app/cash/close"); err == nil {
 		reply(w, 200, cached)
+		return
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		fail(w, 500, err)
 		return
 	}
 	tx, err := h.db.BeginTx(r.Context(), nil)
@@ -1831,7 +2006,7 @@ func (h *FeatureHandler) CashClose(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	var sessionID string
 	var openingFloat, totalIn, totalOut, expectedCash int
-	err = tx.QueryRowContext(r.Context(), `SELECT id::text,opening_float_fcfa,total_cash_in_fcfa,total_cash_out_fcfa,expected_cash_fcfa FROM cash_sessions WHERE status='OUVERTE' AND tenant_id=$1 AND station_id=$2 ORDER BY opened_at DESC LIMIT 1`, tenant, station).Scan(&sessionID, &openingFloat, &totalIn, &totalOut, &expectedCash)
+	err = tx.QueryRowContext(r.Context(), `SELECT id::text,opening_float_fcfa,total_cash_in_fcfa,total_cash_out_fcfa,expected_cash_fcfa FROM cash_sessions WHERE status='OUVERTE' AND tenant_id=$1 AND station_id=$2 ORDER BY opened_at DESC LIMIT 1 FOR UPDATE`, tenant, station).Scan(&sessionID, &openingFloat, &totalIn, &totalOut, &expectedCash)
 	if err != nil {
 		fail(w, 409, errors.New("Aucune caisse ouverte pour cette station"))
 		return
@@ -1850,7 +2025,10 @@ func (h *FeatureHandler) CashClose(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := map[string]any{"ok": true, "sessionId": sessionID, "expectedCashFCFA": expectedCash, "countedCashFCFA": counted, "varianceFCFA": variance, "status": "CLOTUREE", "closedAt": now.Format(time.RFC3339)}
-	h.recordIdempotency(r.Context(), tenant, idemKey, "/api/v1/app/cash/close", resp)
+	if err := h.recordIdempotency(r.Context(), tx, tenant, idemKey, "/api/v1/app/cash/close", resp); err != nil {
+		failIdempotency(w, err)
+		return
+	}
 	if err = tx.Commit(); err != nil {
 		fail(w, 500, err)
 		return
@@ -1876,13 +2054,22 @@ type CashClosureItem struct {
 }
 
 func (h *FeatureHandler) CashClosuresHistory(w http.ResponseWriter, r *http.Request) {
-	_, tenant, stationScope, ok := h.scope(w, r)
+	id, tenant, stationScope, ok := h.scope(w, r)
 	if !ok {
 		return
 	}
 	stationId := r.URL.Query().Get("stationId")
 	if stationId == "" {
 		stationId = stationScope
+	}
+	if stationId == "ALL" {
+		if id.Role != "TENANT_ADMIN" && id.Role != "OWNER" {
+			fail(w, 403, errors.New("Accès inter-stations réservé au propriétaire de l'entreprise"))
+			return
+		}
+	} else if _, _, scopeErr := id.Scope(tenant, stationId); scopeErr != nil {
+		fail(w, 403, scopeErr)
+		return
 	}
 	dateFrom := r.URL.Query().Get("dateFrom")
 	dateTo := r.URL.Query().Get("dateTo")
@@ -1901,12 +2088,12 @@ func (h *FeatureHandler) CashClosuresHistory(w http.ResponseWriter, r *http.Requ
 		argIdx++
 	}
 	if dateFrom != "" {
-		query += fmt.Sprintf(` AND (s.closed_at ?? s.opened_at) >= $%d::timestamptz`, argIdx)
+		query += fmt.Sprintf(` AND (COALESCE(s.closed_at,s.opened_at)) >= $%d::timestamptz`, argIdx)
 		args = append(args, dateFrom+"T00:00:00Z")
 		argIdx++
 	}
 	if dateTo != "" {
-		query += fmt.Sprintf(` AND (s.closed_at ?? s.opened_at) <= $%d::timestamptz`, argIdx)
+		query += fmt.Sprintf(` AND (COALESCE(s.closed_at,s.opened_at)) <= $%d::timestamptz`, argIdx)
 		args = append(args, dateTo+"T23:59:59Z")
 		argIdx++
 	}
@@ -1917,7 +2104,7 @@ func (h *FeatureHandler) CashClosuresHistory(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	defer rows.Close()
-	var items []CashClosureItem
+	items := make([]CashClosureItem, 0)
 	for rows.Next() {
 		var item CashClosureItem
 		var closedAt *string
@@ -1946,7 +2133,6 @@ type CreateOrderInput struct {
 	ExtraOptionIDs []string `json:"extraOptionIds"`
 	BayID          string   `json:"bayId,omitempty"`
 	WasherID       string   `json:"washerId,omitempty"`
-	OptionsPrice   int      `json:"optionsPrice,omitempty"`
 }
 
 func (h *FeatureHandler) CreateOrder(w http.ResponseWriter, r *http.Request) {
@@ -1959,65 +2145,124 @@ func (h *FeatureHandler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &in) {
 		return
 	}
-	idemKey := r.Header.Get("Idempotency-Key")
-	if idemKey == "" {
-		fail(w, 400, errors.New("Clé d'idempotence requise"))
+	in.LicensePlate = strings.ToUpper(strings.TrimSpace(in.LicensePlate))
+	in.VehicleModel = strings.TrimSpace(in.VehicleModel)
+	in.ClientName = strings.TrimSpace(in.ClientName)
+	in.ClientPhone = strings.TrimSpace(in.ClientPhone)
+	in.PackageID = strings.TrimSpace(in.PackageID)
+	in.Category = strings.ToUpper(strings.TrimSpace(in.Category))
+	in.BayID = strings.TrimSpace(in.BayID)
+	in.WasherID = strings.TrimSpace(in.WasherID)
+	if in.LicensePlate == "" || in.VehicleModel == "" || in.ClientName == "" || in.PackageID == "" {
+		fail(w, 400, errors.New("Plaque, modèle, client et formule sont requis"))
 		return
 	}
-	if cached, err := h.getCachedIdempotency(ctx, tenant, idemKey); err == nil {
+	if len(in.ExtraOptionIDs) > 0 {
+		fail(w, 422, errors.New("Le catalogue des options n'est pas configuré côté serveur"))
+		return
+	}
+	cat := domain.VehicleCategory(in.Category)
+	switch cat {
+	case domain.CategoryBerline, domain.CategorySUV, domain.CategoryPickUp, domain.CategoryMoto, domain.CategoryMinicar:
+	default:
+		fail(w, 400, errors.New("Catégorie de véhicule invalide"))
+		return
+	}
+	if in.WasherID != "" {
+		if _, err := uuid.Parse(in.WasherID); err != nil {
+			fail(w, 400, errors.New("Identifiant de laveur invalide"))
+			return
+		}
+	}
+	idemKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if idemKey == "" || len(idemKey) > 200 {
+		fail(w, 400, errors.New("Clé d'idempotence requise et limitée à 200 caractères"))
+		return
+	}
+	const endpoint = "/api/v1/app/orders"
+	if cached, err := h.getCachedIdempotency(ctx, tenant, idemKey, endpoint); err == nil {
 		reply(w, 200, cached)
 		return
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		fail(w, 500, err)
+		return
 	}
+
 	tx, err := h.db.BeginTx(ctx, nil)
 	if err != nil {
 		fail(w, 500, err)
 		return
 	}
 	defer tx.Rollback()
+
 	var pkgID, pkgName string
-	var prices []byte
+	var pricesJSON []byte
 	var commissionRate float64
-	var basePrice int
-	err = tx.QueryRowContext(ctx, `SELECT id,name,prices_fcfa,commission_rate FROM service_packages WHERE id=$1`, in.PackageID).Scan(&pkgID, &pkgName, &prices, &commissionRate)
-	if err != nil {
+	err = tx.QueryRowContext(ctx, `
+		SELECT p.id,p.name,
+		       COALESCE(tps.prices_fcfa,p.prices_fcfa),
+		       COALESCE(tps.commission_rate,p.commission_rate)
+		FROM service_packages p
+		LEFT JOIN tenant_service_package_settings tps
+		  ON tps.package_id=p.id AND tps.tenant_id=$2
+		WHERE p.id=$1`, in.PackageID, tenant).Scan(&pkgID, &pkgName, &pricesJSON, &commissionRate)
+	if errors.Is(err, sql.ErrNoRows) {
 		fail(w, 404, errors.New("Formule introuvable"))
 		return
 	}
-	var priceMap map[string]int
-	if err := json.Unmarshal(prices, &priceMap); err != nil {
+	if err != nil {
 		fail(w, 500, err)
 		return
 	}
-	cat := domain.VehicleCategory(in.Category)
-	basePrice = priceMap[string(cat)]
-	if basePrice == 0 {
-		basePrice = priceMap[string(domain.CategoryBerline)]
+	var priceMap map[string]int
+	if err := json.Unmarshal(pricesJSON, &priceMap); err != nil {
+		fail(w, 500, errors.New("Tarifs enregistrés invalides"))
+		return
 	}
-	loyalty, _ := tx.QueryContext(ctx, `SELECT wash_count FROM customers_loyalty WHERE tenant_id=$1 AND license_plate=$2`, tenant, strings.ToUpper(strings.TrimSpace(in.LicensePlate)))
-	isFree := false
-	discount := 0
-	if loyalty != nil {
-		defer loyalty.Close()
-		if loyalty.Next() {
-			var wc int
-			_ = loyalty.Scan(&wc)
-			if wc > 0 && wc%10 == 9 {
-				isFree = true
-				discount = basePrice
-			}
+	basePrice, hasPrice := priceMap[string(cat)]
+	if !hasPrice || basePrice < 0 || basePrice > int(^uint32(0)>>1) {
+		fail(w, 409, errors.New("Aucun tarif valide n'est configuré pour cette catégorie"))
+		return
+	}
+
+	var planEntitlementsJSON []byte
+	err = tx.QueryRowContext(ctx, `SELECT p.entitlements FROM tenants t JOIN subscription_plans p ON p.code=t.plan_code WHERE t.id=$1`, tenant).Scan(&planEntitlementsJSON)
+	if err != nil {
+		fail(w, 500, err)
+		return
+	}
+	loyaltyEnabled := decodePlanEntitlements(planEntitlementsJSON).AllowLoyaltyCRM
+	var washCount int
+	if loyaltyEnabled {
+		err = tx.QueryRowContext(ctx, `SELECT wash_count FROM customers_loyalty WHERE tenant_id=$1 AND license_plate=$2`, tenant, in.LicensePlate).Scan(&washCount)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			fail(w, 500, err)
+			return
 		}
 	}
-	total := (basePrice - discount) + in.OptionsPrice
-	if total < 0 {
-		total = 0
+	isFree := loyaltyEnabled && err == nil && washCount > 0 && washCount%10 == 9
+	discount := 0
+	if isFree {
+		discount = basePrice
 	}
+	total := basePrice - discount
+	washerCommission, commissionErr := domain.CommissionForAmount(total, commissionRate)
+	if commissionErr != nil {
+		fail(w, 500, commissionErr)
+		return
+	}
+
 	status := domain.StatusWaiting
-	var startedAt interface{}
+	var startedAt any
 	if in.BayID != "" {
 		var bayStatus string
-		err = tx.QueryRowContext(ctx, `SELECT status FROM wash_bays WHERE id=$1 AND station_id=$2`, in.BayID, station).Scan(&bayStatus)
+		err = tx.QueryRowContext(ctx, `SELECT status FROM wash_bays WHERE id=$1 AND tenant_id=$2 AND station_id=$3 FOR UPDATE`, in.BayID, tenant, station).Scan(&bayStatus)
+		if errors.Is(err, sql.ErrNoRows) {
+			fail(w, 404, errors.New("Baie introuvable pour cette station"))
+			return
+		}
 		if err != nil {
-			fail(w, 404, errors.New("Baie introuvable"))
+			fail(w, 500, err)
 			return
 		}
 		if bayStatus != "LIBRE" {
@@ -2027,40 +2272,93 @@ func (h *FeatureHandler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 		status = domain.StatusWashing
 		startedAt = time.Now().UTC()
 	}
+	if in.WasherID != "" {
+		var washerExists bool
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM washers WHERE id=$1 AND tenant_id=$2 AND station_id=$3)`, in.WasherID, tenant, station).Scan(&washerExists)
+		if err != nil {
+			fail(w, 500, err)
+			return
+		}
+		if !washerExists {
+			fail(w, 404, errors.New("Laveur introuvable pour cette station"))
+			return
+		}
+	}
+
 	ticketID := uuid.NewString()
-	plate := strings.ToUpper(strings.TrimSpace(in.LicensePlate))
 	ticketNumber := fmt.Sprintf("IW-%s", strings.ToUpper(ticketID[:6]))
 	now := time.Now().UTC()
-	_, err = tx.ExecContext(ctx, `INSERT INTO wash_tickets(id,tenant_id,station_id,ticket_number,license_plate,vehicle_model,category,client_name,client_phone,package_id,package_name,extra_options,bay_id,washer_id,status,base_price_fcfa,options_price_fcfa,discount_fcfa,total_fcfa,is_loyalty_free,washer_commission_fcfa,created_at,started_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`, ticketID, tenant, station, ticketNumber, plate, in.VehicleModel, cat, in.ClientName, in.ClientPhone, pkgID, pkgName, in.ExtraOptionIDs, in.BayID, in.WasherID, status, basePrice, in.OptionsPrice, discount, total, isFree, int(float64(basePrice+in.OptionsPrice)*commissionRate), now, startedAt)
+	optionIDs := in.ExtraOptionIDs
+	if optionIDs == nil {
+		optionIDs = []string{}
+	}
+	optionsJSON, err := json.Marshal(optionIDs)
+	if err != nil {
+		fail(w, 400, err)
+		return
+	}
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO wash_tickets(
+			id,tenant_id,station_id,ticket_number,license_plate,vehicle_model,
+			category,client_name,client_phone,package_id,package_name,extra_options,
+			bay_id,washer_id,status,base_price_fcfa,options_price_fcfa,discount_fcfa,
+			total_fcfa,is_loyalty_free,washer_commission_fcfa,created_at,started_at
+		) VALUES(
+			$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,
+			NULLIF($13,''),NULLIF($14,'')::uuid,$15,$16,0,$17,$18,$19,$20,$21,$22
+		)`, ticketID, tenant, station, ticketNumber, in.LicensePlate, in.VehicleModel,
+		cat, in.ClientName, in.ClientPhone, pkgID, pkgName, optionsJSON,
+		in.BayID, in.WasherID, status, basePrice, discount, total, isFree,
+		washerCommission, now, startedAt)
 	if err != nil {
 		fail(w, 500, err)
 		return
 	}
 	if in.BayID != "" {
-		_, _ = tx.ExecContext(ctx, `UPDATE wash_bays SET status='OCCUPEE',current_ticket_id=$1,updated_at=NOW() WHERE id=$2`, ticketID, in.BayID)
+		result, err := tx.ExecContext(ctx, `UPDATE wash_bays SET status='OCCUPEE',current_ticket_id=$1,updated_at=NOW() WHERE id=$2 AND tenant_id=$3 AND station_id=$4 AND status='LIBRE'`, ticketID, in.BayID, tenant, station)
+		if err != nil {
+			fail(w, 500, err)
+			return
+		}
+		if affected, err := result.RowsAffected(); err != nil {
+			fail(w, 500, err)
+			return
+		} else if affected != 1 {
+			fail(w, 409, domain.ErrBayOccupied)
+			return
+		}
+	}
+
+	responseMap := map[string]any{"workspace": h.buildWorkspaceOn(ctx, tx, tenant, station)}
+	if err := h.recordIdempotency(ctx, tx, tenant, idemKey, endpoint, responseMap); err != nil {
+		failIdempotency(w, err)
+		return
 	}
 	if err = tx.Commit(); err != nil {
 		fail(w, 500, err)
 		return
 	}
-	resp := h.buildWorkspace(ctx, tenant, station)
-	responseMap := map[string]any{"workspace": resp}
-	h.recordIdempotency(ctx, tenant, idemKey, "/api/v1/app/orders", responseMap)
 	reply(w, 201, responseMap)
 }
 
 func (h *FeatureHandler) buildWorkspace(ctx context.Context, tenant, station string) WSWorkspace {
+	return h.buildWorkspaceOn(ctx, h.db, tenant, station)
+}
+
+func (h *FeatureHandler) buildWorkspaceOn(ctx context.Context, exec sqlQueryExecutor, tenant, station string) WSWorkspace {
 	var tenantRow WSTenant
-	_ = h.db.QueryRowContext(ctx, `SELECT id::text,name,slug,plan_code,status,owner_email,to_char(created_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM tenants WHERE id=$1`, tenant).Scan(&tenantRow.ID, &tenantRow.Name, &tenantRow.Slug, &tenantRow.PlanCode, &tenantRow.Status, &tenantRow.OwnerEmail, &tenantRow.CreatedAt)
+	_ = exec.QueryRowContext(ctx, `SELECT t.id::text,t.name,t.slug,t.plan_code,t.status,t.owner_email,COALESCE((SELECT to_char(s.ends_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM subscriptions s WHERE s.tenant_id=t.id ORDER BY s.ends_at DESC LIMIT 1),''),to_char(t.created_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM tenants t WHERE t.id=$1`, tenant).Scan(&tenantRow.ID, &tenantRow.Name, &tenantRow.Slug, &tenantRow.PlanCode, &tenantRow.Status, &tenantRow.OwnerEmail, &tenantRow.SubscriptionEndsAt, &tenantRow.CreatedAt)
 	var planRow WSPlan
-	_ = h.db.QueryRowContext(ctx, `SELECT code,name,COALESCE(description,''),COALESCE(monthly_price_fcfa,0),to_char(updated_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM subscription_plans WHERE code=$1`, tenantRow.PlanCode).Scan(&planRow.Code, &planRow.Name, &planRow.Description, &planRow.MonthlyPriceFCFA, &planRow.UpdatedAt)
-	rows, _ := h.db.QueryContext(ctx, `SELECT id::text,tenant_id::text,code,name,commune,COALESCE(address,''),is_active,to_char(created_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM stations WHERE tenant_id=$1 ORDER BY name`, tenant)
-	var stations []WSStation
+	var planEntitlements []byte
+	_ = exec.QueryRowContext(ctx, `SELECT code,name,COALESCE(description,''),COALESCE(monthly_price_fcfa,0),entitlements,to_char(updated_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM subscription_plans WHERE code=$1`, tenantRow.PlanCode).Scan(&planRow.Code, &planRow.Name, &planRow.Description, &planRow.MonthlyPriceFCFA, &planEntitlements, &planRow.UpdatedAt)
+	planRow.Entitlements = decodePlanEntitlements(planEntitlements)
+	rows, _ := exec.QueryContext(ctx, `SELECT st.id::text,st.tenant_id::text,st.code,st.name,st.commune,COALESCE(st.address,''),COALESCE(ss.phone,''),COALESCE(ss.receipt_footer,''),COALESCE(ss.default_opening_float_fcfa,0),st.is_active,to_char(st.created_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM stations st LEFT JOIN station_settings ss ON ss.station_id=st.id WHERE st.tenant_id=$1 ORDER BY st.name`, tenant)
+	stations := make([]WSStation, 0)
 	if rows != nil {
 		defer rows.Close()
 		for rows.Next() {
 			var s WSStation
-			if err := rows.Scan(&s.ID, &s.TenantID, &s.Code, &s.Name, &s.Commune, &s.Address, &s.IsActive, &s.CreatedAt); err == nil {
+			if err := rows.Scan(&s.ID, &s.TenantID, &s.Code, &s.Name, &s.Commune, &s.Address, &s.Phone, &s.ReceiptFooter, &s.DefaultOpeningFloatFCFA, &s.IsActive, &s.CreatedAt); err == nil {
 				stations = append(stations, s)
 			}
 		}
@@ -2069,8 +2367,8 @@ func (h *FeatureHandler) buildWorkspace(ctx context.Context, tenant, station str
 	if activeStationID == "" && len(stations) > 0 {
 		activeStationID = stations[0].ID
 	}
-	rows, _ = h.db.QueryContext(ctx, `SELECT id,name,bay_type,status,COALESCE(current_ticket_id::text,''),to_char(updated_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM wash_bays WHERE station_id=$1 ORDER BY name`, activeStationID)
-	var bays []WSBay
+	rows, _ = exec.QueryContext(ctx, `SELECT id,name,bay_type,status,COALESCE(current_ticket_id::text,''),to_char(updated_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM wash_bays WHERE station_id=$1 ORDER BY name`, activeStationID)
+	bays := make([]WSBay, 0)
 	if rows != nil {
 		defer rows.Close()
 		for rows.Next() {
@@ -2080,21 +2378,26 @@ func (h *FeatureHandler) buildWorkspace(ctx context.Context, tenant, station str
 			}
 		}
 	}
-	rows, _ = h.db.QueryContext(ctx, `SELECT id,name,description,duration_minutes,commission_rate,prices_fcfa,shampoo_ml,wax_ml,rim_cleaner_ml FROM service_packages ORDER BY name`)
-	var packages []WSPackage
+	rows, _ = exec.QueryContext(ctx, `SELECT p.id,p.name,p.description,COALESCE(tps.duration_minutes,p.duration_minutes),COALESCE(tps.commission_rate,p.commission_rate),COALESCE(tps.prices_fcfa,p.prices_fcfa),p.shampoo_ml,p.wax_ml,p.rim_cleaner_ml FROM service_packages p LEFT JOIN tenant_service_package_settings tps ON tps.package_id=p.id AND tps.tenant_id=$1 ORDER BY p.name`, tenant)
+	packages := make([]WSPackage, 0)
 	if rows != nil {
 		defer rows.Close()
 		for rows.Next() {
 			var p WSPackage
+			var storedRate float64
 			var prices []byte
-			if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.DurationMinutes, &p.CommissionRate, &prices, &p.ShampooML, &p.WaxML, &p.RimCleanerML); err == nil {
+			if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.DurationMinutes, &storedRate, &prices, &p.ShampooML, &p.WaxML, &p.RimCleanerML); err == nil {
+				p.CommissionRatePercent = domain.CommissionRatePercent(storedRate)
 				_ = json.Unmarshal(prices, &p.PricesFCFA)
+				if p.PricesFCFA == nil {
+					p.PricesFCFA = map[string]int{}
+				}
 				packages = append(packages, p)
 			}
 		}
 	}
-	rows, _ = h.db.QueryContext(ctx, `SELECT id,name,quantity,min_threshold,unit_cost_fcfa,to_char(updated_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM inventory_items WHERE station_id=$1 ORDER BY name`, activeStationID)
-	var inventory []WSInventory
+	rows, _ = exec.QueryContext(ctx, `SELECT id,name,quantity,min_threshold,unit_cost_fcfa,to_char(updated_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM inventory_items WHERE station_id=$1 ORDER BY name`, activeStationID)
+	inventory := make([]WSInventory, 0)
 	if rows != nil {
 		defer rows.Close()
 		for rows.Next() {
@@ -2104,8 +2407,8 @@ func (h *FeatureHandler) buildWorkspace(ctx context.Context, tenant, station str
 			}
 		}
 	}
-	rows, _ = h.db.QueryContext(ctx, `SELECT id,full_name,phone,specialty,status,team_role,rotation_group FROM washers WHERE station_id=$1 ORDER BY full_name`, activeStationID)
-	var washers []WSWasher
+	rows, _ = exec.QueryContext(ctx, `SELECT id,full_name,phone,specialty,status,team_role,rotation_group FROM washers WHERE station_id=$1 ORDER BY full_name`, activeStationID)
+	washers := make([]WSWasher, 0)
 	if rows != nil {
 		defer rows.Close()
 		for rows.Next() {
@@ -2115,8 +2418,8 @@ func (h *FeatureHandler) buildWorkspace(ctx context.Context, tenant, station str
 			}
 		}
 	}
-	rows, _ = h.db.QueryContext(ctx, `SELECT id::text,ticket_number,license_plate,vehicle_model,category,client_name,client_phone,package_id,package_name,COALESCE(extra_options,'[]'::jsonb),COALESCE(bay_id::text,''),COALESCE(washer_id::text,''),status,base_price_fcfa,options_price_fcfa,discount_fcfa,total_fcfa,is_loyalty_free,cash_received_fcfa,change_returned_fcfa,washer_commission_fcfa,to_char(created_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"'),CASE WHEN started_at IS NULL THEN NULL ELSE to_char(started_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') END,CASE WHEN paid_at IS NULL THEN NULL ELSE to_char(paid_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') END FROM wash_tickets WHERE station_id=$1 ORDER BY created_at DESC`, activeStationID)
-	var tickets []WSTicket
+	rows, _ = exec.QueryContext(ctx, `SELECT id::text,ticket_number,license_plate,vehicle_model,category,client_name,client_phone,package_id,package_name,COALESCE(extra_options,'[]'::jsonb),COALESCE(bay_id::text,''),COALESCE(washer_id::text,''),status,base_price_fcfa,options_price_fcfa,discount_fcfa,total_fcfa,is_loyalty_free,cash_received_fcfa,change_returned_fcfa,washer_commission_fcfa,to_char(created_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"'),CASE WHEN started_at IS NULL THEN NULL ELSE to_char(started_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') END,CASE WHEN paid_at IS NULL THEN NULL ELSE to_char(paid_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') END FROM wash_tickets WHERE station_id=$1 ORDER BY created_at DESC`, activeStationID)
+	tickets := make([]WSTicket, 0)
 	if rows != nil {
 		defer rows.Close()
 		for rows.Next() {
@@ -2128,8 +2431,8 @@ func (h *FeatureHandler) buildWorkspace(ctx context.Context, tenant, station str
 			}
 		}
 	}
-	rows, _ = h.db.QueryContext(ctx, `SELECT id::text,session_id,COALESCE(ticket_id::text,''),entry_type,direction,amount_fcfa,cash_received_fcfa,change_returned_fcfa,reason,idempotency_key,operator_name,to_char(created_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM cash_ledger_entries WHERE station_id=$1 ORDER BY created_at DESC`, activeStationID)
-	var ledger []WSCashLedger
+	rows, _ = exec.QueryContext(ctx, `SELECT id::text,session_id,COALESCE(ticket_id::text,''),entry_type,direction,amount_fcfa,cash_received_fcfa,change_returned_fcfa,reason,idempotency_key,operator_name,to_char(created_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM cash_ledger_entries WHERE station_id=$1 ORDER BY created_at DESC`, activeStationID)
+	ledger := make([]WSCashLedger, 0)
 	if rows != nil {
 		defer rows.Close()
 		for rows.Next() {
@@ -2139,8 +2442,8 @@ func (h *FeatureHandler) buildWorkspace(ctx context.Context, tenant, station str
 			}
 		}
 	}
-	rows, _ = h.db.QueryContext(ctx, `SELECT id::text,opened_at,CASE WHEN closed_at IS NULL THEN NULL ELSE to_char(closed_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') END,opening_float_fcfa,total_cash_in_fcfa,total_cash_out_fcfa,expected_cash_fcfa,counted_cash_fcfa,variance_fcfa,status FROM cash_sessions WHERE station_id=$1 ORDER BY opened_at DESC`, activeStationID)
-	var sessions []WSCashSession
+	rows, _ = exec.QueryContext(ctx, `SELECT id::text,opened_at,CASE WHEN closed_at IS NULL THEN NULL ELSE to_char(closed_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') END,opening_float_fcfa,total_cash_in_fcfa,total_cash_out_fcfa,expected_cash_fcfa,counted_cash_fcfa,variance_fcfa,status FROM cash_sessions WHERE station_id=$1 ORDER BY opened_at DESC`, activeStationID)
+	sessions := make([]WSCashSession, 0)
 	if rows != nil {
 		defer rows.Close()
 		for rows.Next() {
@@ -2150,8 +2453,8 @@ func (h *FeatureHandler) buildWorkspace(ctx context.Context, tenant, station str
 			}
 		}
 	}
-	rows, _ = h.db.QueryContext(ctx, `SELECT license_plate,client_name,client_phone,vehicle_model,category,wash_count,total_spent_fcfa,to_char(last_visit_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM customers_loyalty WHERE tenant_id=$1 ORDER BY client_name`, tenant)
-	var customers []WSCustomer
+	rows, _ = exec.QueryContext(ctx, `SELECT license_plate,client_name,client_phone,vehicle_model,category,wash_count,total_spent_fcfa,to_char(last_visit_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM customers_loyalty WHERE tenant_id=$1 ORDER BY client_name`, tenant)
+	customers := make([]WSCustomer, 0)
 	if rows != nil {
 		defer rows.Close()
 		for rows.Next() {
@@ -2161,9 +2464,9 @@ func (h *FeatureHandler) buildWorkspace(ctx context.Context, tenant, station str
 			}
 		}
 	}
-	smsCfg, _ := h.configOn(ctx, h.db, tenant)
-	rows, _ = h.db.QueryContext(ctx, logSelect+` WHERE tenant_id=$1 AND station_id=$2 ORDER BY created_at DESC LIMIT 60`, tenant, activeStationID)
-	var smsLogs []WSSMSLog
+	smsCfg, _ := h.configOn(ctx, exec, tenant)
+	rows, _ = exec.QueryContext(ctx, logSelect+` WHERE tenant_id=$1 AND station_id=$2 ORDER BY created_at DESC LIMIT 60`, tenant, activeStationID)
+	smsLogs := make([]WSSMSLog, 0)
 	if rows != nil {
 		defer rows.Close()
 		for rows.Next() {
@@ -2174,8 +2477,8 @@ func (h *FeatureHandler) buildWorkspace(ctx context.Context, tenant, station str
 			}
 		}
 	}
-	rows, _ = h.db.QueryContext(ctx, shiftSelect+` WHERE tenant_id=$1 AND station_id=$2 ORDER BY date_iso,washer_id LIMIT 1000`, tenant, activeStationID)
-	var shifts []WSWeeklyShift
+	rows, _ = exec.QueryContext(ctx, shiftSelect+` WHERE tenant_id=$1 AND station_id=$2 ORDER BY date_iso,washer_id LIMIT 1000`, tenant, activeStationID)
+	shifts := make([]WSWeeklyShift, 0)
 	if rows != nil {
 		defer rows.Close()
 		for rows.Next() {
@@ -2187,8 +2490,8 @@ func (h *FeatureHandler) buildWorkspace(ctx context.Context, tenant, station str
 			}
 		}
 	}
-	rows, _ = h.db.QueryContext(ctx, leaveSelect+` WHERE tenant_id=$1 AND station_id=$2 ORDER BY created_at DESC`, tenant, activeStationID)
-	var leaves []WSLeaveRequest
+	rows, _ = exec.QueryContext(ctx, leaveSelect+` WHERE tenant_id=$1 AND station_id=$2 ORDER BY created_at DESC`, tenant, activeStationID)
+	leaves := make([]WSLeaveRequest, 0)
 	if rows != nil {
 		defer rows.Close()
 		for rows.Next() {
@@ -2207,7 +2510,7 @@ func (h *FeatureHandler) buildWorkspace(ctx context.Context, tenant, station str
 		ActiveStation: activeStationID,
 		Bays:          bays,
 		Packages:      packages,
-		Options:       nil,
+		Options:       []WSOption{},
 		Washers:       washers,
 		Tickets:       tickets,
 		CashSessions:  sessions,
@@ -2221,6 +2524,22 @@ func (h *FeatureHandler) buildWorkspace(ctx context.Context, tenant, station str
 	}
 }
 
+func stationCodeFromName(name string) string {
+	var code strings.Builder
+	for _, r := range strings.ToUpper(strings.TrimSpace(name)) {
+		if (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			code.WriteRune(r)
+			if code.Len() >= 8 {
+				break
+			}
+		}
+	}
+	if code.Len() == 0 {
+		return "STATION"
+	}
+	return code.String()
+}
+
 type CreateStationInput struct {
 	Name    string `json:"name"`
 	Commune string `json:"commune"`
@@ -2232,22 +2551,75 @@ func (h *FeatureHandler) CreateStation(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ctx := r.Context()
+	if !canManageTenantMembers(id.Role) {
+		fail(w, 403, errors.New("La création d'une station est réservée au propriétaire"))
+		return
+	}
 	var in CreateStationInput
 	if !decodeBody(w, r, &in) {
 		return
 	}
-	if in.Name == "" || in.Commune == "" {
-		fail(w, 400, errors.New("Nom et commune requis"))
+	in.Name = strings.TrimSpace(in.Name)
+	in.Commune = strings.TrimSpace(in.Commune)
+	in.Code = strings.ToUpper(strings.TrimSpace(in.Code))
+	if len(in.Name) < 2 || len(in.Name) > 120 || len(in.Commune) < 2 || len(in.Commune) > 100 || len(in.Code) > 16 {
+		fail(w, 400, errors.New("Nom, commune ou code de station invalide"))
 		return
 	}
-	code := in.Code
-	if code == "" {
-		code = strings.ToUpper(strings.ReplaceAll(in.Name, " ", ""))[:8]
+	if in.Code == "" {
+		in.Code = stationCodeFromName(in.Name)
 	}
-	sid := uuid.NewString()
-	_, err := h.db.ExecContext(ctx, `INSERT INTO stations(id,tenant_id,code,name,commune,is_active) VALUES($1,$2,$3,$4,$5,true)`, sid, tenant, code, in.Name, in.Commune)
+
+	ctx := r.Context()
+	tx, err := h.db.BeginTx(ctx, nil)
 	if err != nil {
+		fail(w, 500, err)
+		return
+	}
+	defer tx.Rollback()
+	var entitlementsJSON []byte
+	if err := tx.QueryRowContext(ctx, `SELECT p.entitlements FROM tenants t JOIN subscription_plans p ON p.code=t.plan_code WHERE t.id=$1 FOR UPDATE OF t`, tenant).Scan(&entitlementsJSON); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	var stationCount int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM stations WHERE tenant_id=$1`, tenant).Scan(&stationCount); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	maxStations := decodePlanEntitlements(entitlementsJSON).MaxStations
+	if maxStations > 0 && stationCount >= maxStations {
+		fail(w, 403, errors.New("La limite de stations de votre forfait est atteinte"))
+		return
+	}
+
+	stationID := uuid.NewString()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO stations(id,tenant_id,code,name,commune,is_active) VALUES($1,$2,$3,$4,$5,true)`, stationID, tenant, in.Code, in.Name, in.Commune); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	var hasSettings bool
+	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('public.station_settings') IS NOT NULL`).Scan(&hasSettings); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	if hasSettings {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO station_settings(station_id) VALUES($1) ON CONFLICT(station_id) DO NOTHING`, stationID); err != nil {
+			fail(w, 500, err)
+			return
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO station_memberships(user_id,station_id,role,is_primary) SELECT user_id,$2,'OWNER',false FROM erp_memberships WHERE tenant_id=$1 AND role='TENANT_ADMIN' ON CONFLICT(user_id,station_id) DO NOTHING`, tenant, stationID); err != nil {
+			fail(w, 500, err)
+			return
+		}
+	}
+	// Re-fire the claims trigger so tenant administrators with an all-stations
+	// membership receive the new station in station_ids.
+	if _, err := tx.ExecContext(ctx, `UPDATE erp_memberships SET station_ids='{}'::uuid[] WHERE tenant_id=$1 AND role='TENANT_ADMIN' AND station_id IS NULL`, tenant); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
 		fail(w, 500, err)
 		return
 	}
@@ -2469,6 +2841,14 @@ func (h *FeatureHandler) SettingsCompany(w http.ResponseWriter, r *http.Request)
 	if !decodeBody(w, r, &in) {
 		return
 	}
+	if in.DefaultOpeningFloat < 0 {
+		fail(w, 400, errors.New("Fond de caisse par défaut invalide"))
+		return
+	}
+	if (in.TenantName != "" || in.OwnerEmail != "") && id.Role != "TENANT_ADMIN" && id.Role != "OWNER" {
+		fail(w, 403, errors.New("Seul l'administrateur de l'entreprise peut modifier ses informations"))
+		return
+	}
 	tx, err := h.db.BeginTx(ctx, nil)
 	if err != nil {
 		fail(w, 500, err)
@@ -2476,14 +2856,21 @@ func (h *FeatureHandler) SettingsCompany(w http.ResponseWriter, r *http.Request)
 	}
 	defer tx.Rollback()
 	if in.TenantName != "" || in.OwnerEmail != "" {
-		_, err = tx.ExecContext(ctx, `UPDATE tenants SET name=COALESCE($1,name),owner_email=COALESCE($2,owner_email) WHERE id=$3`, in.TenantName, in.OwnerEmail, tenant)
+		_, err = tx.ExecContext(ctx, `UPDATE tenants SET name=COALESCE(NULLIF($1,''),name),owner_email=COALESCE(NULLIF($2,''),owner_email) WHERE id=$3`, in.TenantName, in.OwnerEmail, tenant)
 		if err != nil {
 			fail(w, 500, err)
 			return
 		}
 	}
-	if in.StationName != "" || in.StationCode != "" || in.Commune != "" || in.Phone != "" || in.ReceiptFooter != "" {
-		_, err = tx.ExecContext(ctx, `UPDATE stations SET name=COALESCE($1,name),code=COALESCE($2,code),commune=COALESCE($3,commune),phone=COALESCE($4,phone),receipt_footer=COALESCE($5,receipt_footer) WHERE id=$6 AND tenant_id=$7`, in.StationName, in.StationCode, in.Commune, in.Phone, in.ReceiptFooter, station, tenant)
+	if in.StationName != "" || in.StationCode != "" || in.Commune != "" {
+		_, err = tx.ExecContext(ctx, `UPDATE stations SET name=COALESCE(NULLIF($1,''),name),code=COALESCE(NULLIF($2,''),code),commune=COALESCE(NULLIF($3,''),commune) WHERE id=$4 AND tenant_id=$5`, in.StationName, in.StationCode, in.Commune, station, tenant)
+		if err != nil {
+			fail(w, 500, err)
+			return
+		}
+	}
+	if in.Phone != "" || in.ReceiptFooter != "" || in.DefaultOpeningFloat > 0 {
+		_, err = tx.ExecContext(ctx, `INSERT INTO station_settings(station_id,phone,receipt_footer,default_opening_float_fcfa) VALUES($1,NULLIF($2,''),NULLIF($3,''),$4) ON CONFLICT (station_id) DO UPDATE SET phone=COALESCE(EXCLUDED.phone,station_settings.phone),receipt_footer=COALESCE(EXCLUDED.receipt_footer,station_settings.receipt_footer),default_opening_float_fcfa=EXCLUDED.default_opening_float_fcfa,updated_at=NOW()`, station, in.Phone, in.ReceiptFooter, in.DefaultOpeningFloat)
 		if err != nil {
 			fail(w, 500, err)
 			return
@@ -2569,22 +2956,68 @@ func (h *FeatureHandler) SettingsTariffs(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	ctx := r.Context()
+	if id.Role != "TENANT_ADMIN" && id.Role != "OWNER" {
+		fail(w, 403, errors.New("La publication des tarifs est réservée à l'administrateur de l'entreprise"))
+		return
+	}
 	var in SettingsTariffsInput
 	if !decodeBody(w, r, &in) {
 		return
 	}
-	tx, err := h.db.BeginTx(ctx, nil)
+	if len(in.Options) > 0 {
+		fail(w, 422, errors.New("Le catalogue des options n'est pas configuré côté serveur"))
+		return
+	}
+	if len(in.Packages) == 0 {
+		fail(w, 400, errors.New("Aucune formule tarifaire fournie"))
+		return
+	}
+	tx, err := h.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		fail(w, 500, err)
 		return
 	}
 	defer tx.Rollback()
+	seen := make(map[string]struct{}, len(in.Packages))
 	for _, p := range in.Packages {
-		pricesJSON, _ := json.Marshal(p.PricesFCFA)
-		_, err = tx.ExecContext(ctx, `UPDATE service_packages SET duration_minutes=$1,commission_rate=$2,prices_fcfa=$3 WHERE id=$4`, p.DurationMinutes, p.CommissionRatePercent, string(pricesJSON), p.ID)
-		if err != nil {
-			fail(w, 500, err)
+		p.ID = strings.TrimSpace(p.ID)
+		if p.ID == "" || p.DurationMinutes < 5 || p.DurationMinutes > 240 {
+			fail(w, 400, errors.New("Formule ou durée invalide"))
+			return
+		}
+		if _, duplicate := seen[p.ID]; duplicate {
+			fail(w, 400, errors.New("Une formule est présente plusieurs fois"))
+			return
+		}
+		seen[p.ID] = struct{}{}
+		commissionRate, rateErr := domain.CommissionRateFromPercent(p.CommissionRatePercent)
+		if rateErr != nil {
+			fail(w, 400, rateErr)
+			return
+		}
+		if len(p.PricesFCFA) != 5 {
+			fail(w, 400, errors.New("La grille doit contenir un tarif pour chaque catégorie de véhicule"))
+			return
+		}
+		for _, category := range []string{string(domain.CategoryBerline), string(domain.CategorySUV), string(domain.CategoryPickUp), string(domain.CategoryMoto), string(domain.CategoryMinicar)} {
+			price, exists := p.PricesFCFA[category]
+			if !exists || price < 0 || price > int(^uint32(0)>>1) {
+				fail(w, 400, errors.New("Un tarif est manquant ou hors limites"))
+				return
+			}
+		}
+		pricesJSON, marshalErr := json.Marshal(p.PricesFCFA)
+		if marshalErr != nil {
+			fail(w, 400, errors.New("Grille tarifaire invalide"))
+			return
+		}
+		result, execErr := tx.ExecContext(r.Context(), `INSERT INTO tenant_service_package_settings(tenant_id,package_id,duration_minutes,commission_rate,prices_fcfa) SELECT $1,id,$3,$4,$5::jsonb FROM service_packages WHERE id=$2 ON CONFLICT (tenant_id,package_id) DO UPDATE SET duration_minutes=EXCLUDED.duration_minutes,commission_rate=EXCLUDED.commission_rate,prices_fcfa=EXCLUDED.prices_fcfa,updated_at=NOW()`, tenant, p.ID, p.DurationMinutes, commissionRate, string(pricesJSON))
+		if execErr != nil {
+			fail(w, 500, execErr)
+			return
+		}
+		if affected, _ := result.RowsAffected(); affected == 0 {
+			fail(w, 404, errors.New("Formule introuvable"))
 			return
 		}
 	}
@@ -2592,9 +3025,7 @@ func (h *FeatureHandler) SettingsTariffs(w http.ResponseWriter, r *http.Request)
 		fail(w, 500, err)
 		return
 	}
-	_ = id
-	_ = station
-	reply(w, 200, map[string]any{"workspace": h.buildWorkspace(ctx, tenant, "")})
+	reply(w, 200, map[string]any{"workspace": h.buildWorkspace(r.Context(), tenant, station)})
 }
 
 func (h *FeatureHandler) ResetDemo(w http.ResponseWriter, r *http.Request) {
@@ -2657,10 +3088,12 @@ func (h *FeatureHandler) UpdatePlanConfig(w http.ResponseWriter, r *http.Request
 }
 
 type WSOverviewPlan struct {
-	Code             string `json:"code"`
-	Name             string `json:"name"`
-	MonthlyPriceFCFA int    `json:"monthlyPriceFCFA"`
-	UpdatedAt        string `json:"updatedAt"`
+	Code             string             `json:"code"`
+	Name             string             `json:"name"`
+	Description      string             `json:"description"`
+	MonthlyPriceFCFA int                `json:"monthlyPriceFCFA"`
+	Entitlements     WSPlanEntitlements `json:"entitlements"`
+	UpdatedAt        string             `json:"updatedAt"`
 }
 
 type WSOverviewTenant struct {
@@ -2670,6 +3103,7 @@ type WSOverviewTenant struct {
 	PlanCode             string `json:"planCode"`
 	Status               string `json:"status"`
 	OwnerEmail           string `json:"ownerEmail"`
+	SubscriptionEndsAt   string `json:"subscriptionEndsAt"`
 	CreatedAt            string `json:"createdAt"`
 	StationCount         int    `json:"stationCount"`
 	MonthlyCashCollected int    `json:"monthlyCashCollectedFCFA"`
@@ -2699,12 +3133,14 @@ type WSOverviewSubscriptionPayment struct {
 }
 
 type WSOverviewAuditLog struct {
-	ID        string `json:"id"`
-	TenantID  string `json:"tenantId"`
-	Actor     string `json:"actor"`
-	Action    string `json:"action"`
-	Target    string `json:"target"`
-	CreatedAt string `json:"createdAt"`
+	ID         string `json:"id"`
+	TenantID   string `json:"tenantId,omitempty"`
+	StationID  string `json:"stationId,omitempty"`
+	ActorEmail string `json:"actorEmail"`
+	ActorRole  string `json:"actorRole"`
+	Action     string `json:"action"`
+	Details    string `json:"details"`
+	CreatedAt  string `json:"createdAt"`
 }
 
 type WSOverview struct {
@@ -2725,8 +3161,14 @@ func (h *FeatureHandler) AdminOverview(w http.ResponseWriter, r *http.Request) {
 		fail(w, 403, errors.New("Accès réservé au SuperAdmin"))
 		return
 	}
-	overview := WSOverview{}
-	rows, err := h.db.QueryContext(ctx, `SELECT code,name,COALESCE(monthly_price_fcfa,0),to_char(updated_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM subscription_plans ORDER BY name`)
+	overview := WSOverview{
+		Plans:                make([]WSOverviewPlan, 0),
+		Tenants:              make([]WSOverviewTenant, 0),
+		Stations:             make([]WSOverviewStation, 0),
+		SubscriptionPayments: make([]WSOverviewSubscriptionPayment, 0),
+		AuditLogs:            make([]WSOverviewAuditLog, 0),
+	}
+	rows, err := h.db.QueryContext(ctx, `SELECT code,name,COALESCE(description,''),COALESCE(monthly_price_fcfa,0),entitlements,to_char(updated_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM subscription_plans ORDER BY name`)
 	if err != nil {
 		fail(w, 500, err)
 		return
@@ -2734,16 +3176,18 @@ func (h *FeatureHandler) AdminOverview(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 	for rows.Next() {
 		var p WSOverviewPlan
-		if err := rows.Scan(&p.Code, &p.Name, &p.MonthlyPriceFCFA, &p.UpdatedAt); err == nil {
+		var entitlements []byte
+		if err := rows.Scan(&p.Code, &p.Name, &p.Description, &p.MonthlyPriceFCFA, &entitlements, &p.UpdatedAt); err == nil {
+			p.Entitlements = decodePlanEntitlements(entitlements)
 			overview.Plans = append(overview.Plans, p)
 		}
 	}
-	rows, _ = h.db.QueryContext(ctx, `SELECT t.id::text,t.name,t.slug,t.plan_code,t.status,t.owner_email,to_char(t.created_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"'),COALESCE(s.cnt,0),COALESCE(c.cash,0),COALESCE(tk.cnt,0) FROM tenants t LEFT JOIN (SELECT tenant_id,count(*) as cnt FROM stations GROUP BY tenant_id) s ON s.tenant_id=t.id LEFT JOIN (SELECT tenant_id,COALESCE(SUM(total_cash_in_fcfa),0) as cash FROM cash_sessions GROUP BY tenant_id) c ON c.tenant_id=t.id LEFT JOIN (SELECT tenant_id,count(*) as cnt FROM wash_tickets GROUP BY tenant_id) tk ON tk.tenant_id=t.id ORDER BY t.name`)
+	rows, _ = h.db.QueryContext(ctx, `SELECT t.id::text,t.name,t.slug,t.plan_code,t.status,t.owner_email,COALESCE((SELECT to_char(sub.ends_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM subscriptions sub WHERE sub.tenant_id=t.id ORDER BY sub.ends_at DESC LIMIT 1),''),to_char(t.created_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"'),COALESCE(s.cnt,0),COALESCE(c.cash,0),COALESCE(tk.cnt,0) FROM tenants t LEFT JOIN (SELECT tenant_id,count(*) as cnt FROM stations GROUP BY tenant_id) s ON s.tenant_id=t.id LEFT JOIN (SELECT tenant_id,COALESCE(SUM(total_cash_in_fcfa),0) as cash FROM cash_sessions GROUP BY tenant_id) c ON c.tenant_id=t.id LEFT JOIN (SELECT tenant_id,count(*) as cnt FROM wash_tickets GROUP BY tenant_id) tk ON tk.tenant_id=t.id ORDER BY t.name`)
 	if rows != nil {
 		defer rows.Close()
 		for rows.Next() {
 			var t WSOverviewTenant
-			if err := rows.Scan(&t.ID, &t.Name, &t.Slug, &t.PlanCode, &t.Status, &t.OwnerEmail, &t.CreatedAt, &t.StationCount, &t.MonthlyCashCollected, &t.TotalTicketsCount); err == nil {
+			if err := rows.Scan(&t.ID, &t.Name, &t.Slug, &t.PlanCode, &t.Status, &t.OwnerEmail, &t.SubscriptionEndsAt, &t.CreatedAt, &t.StationCount, &t.MonthlyCashCollected, &t.TotalTicketsCount); err == nil {
 				overview.Tenants = append(overview.Tenants, t)
 			}
 		}
@@ -2768,12 +3212,12 @@ func (h *FeatureHandler) AdminOverview(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	rows, _ = h.db.QueryContext(ctx, `SELECT id::text,tenant_id::text,actor,action,target,to_char(created_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM audit_logs ORDER BY created_at DESC LIMIT 200`)
+	rows, _ = h.db.QueryContext(ctx, `SELECT id::text,COALESCE(tenant_id::text,''),COALESCE(station_id::text,''),COALESCE(actor_email,''),COALESCE(actor_role,''),action,COALESCE(details::text,'{}'),to_char(created_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM audit_logs ORDER BY created_at DESC LIMIT 200`)
 	if rows != nil {
 		defer rows.Close()
 		for rows.Next() {
 			var a WSOverviewAuditLog
-			if err := rows.Scan(&a.ID, &a.TenantID, &a.Actor, &a.Action, &a.Target, &a.CreatedAt); err == nil {
+			if err := rows.Scan(&a.ID, &a.TenantID, &a.StationID, &a.ActorEmail, &a.ActorRole, &a.Action, &a.Details, &a.CreatedAt); err == nil {
 				overview.AuditLogs = append(overview.AuditLogs, a)
 			}
 		}
@@ -2820,7 +3264,7 @@ func (h *FeatureHandler) CreateTenantAdmin(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	sid := uuid.NewString()
-	code := strings.ToUpper(strings.ReplaceAll(in.InitialStationName, " ", ""))[:8]
+	code := stationCodeFromName(in.InitialStationName)
 	_, err = tx.ExecContext(ctx, `INSERT INTO stations(id,tenant_id,code,name,commune,is_active) VALUES($1,$2,$3,$4,$5,true)`, sid, tid, code, in.InitialStationName, in.InitialCommune)
 	if err != nil {
 		fail(w, 500, err)
@@ -2929,8 +3373,11 @@ func (h *FeatureHandler) RecordSubscriptionPayment(w http.ResponseWriter, r *htt
 		fail(w, 400, errors.New("Clé d'idempotence requise"))
 		return
 	}
-	if cached, err := h.getCachedIdempotency(ctx, in.TenantID, idemKey); err == nil {
+	if cached, err := h.getCachedIdempotency(ctx, in.TenantID, idemKey, "/api/v1/admin/subscription-payments"); err == nil {
 		reply(w, 200, cached)
+		return
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		fail(w, 500, err)
 		return
 	}
 	tx, err := h.db.BeginTx(ctx, nil)
@@ -2946,7 +3393,10 @@ func (h *FeatureHandler) RecordSubscriptionPayment(w http.ResponseWriter, r *htt
 		return
 	}
 	resp := map[string]any{"ok": true, "paymentId": pid}
-	h.recordIdempotency(ctx, in.TenantID, idemKey, "/api/v1/admin/subscription-payments", resp)
+	if err := h.recordIdempotency(ctx, tx, in.TenantID, idemKey, "/api/v1/admin/subscription-payments", resp); err != nil {
+		failIdempotency(w, err)
+		return
+	}
 	if err = tx.Commit(); err != nil {
 		fail(w, 500, err)
 		return
@@ -2970,67 +3420,166 @@ func (h *FeatureHandler) ListMembers(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ctx := r.Context()
-	if id.Role != "OWNER" && id.Role != "MANAGER" && id.Role != "SUPERADMIN" {
+	if !canViewTenantMembers(id.Role) {
 		fail(w, 403, errors.New("Accès réservé"))
 		return
 	}
-	rows, err := h.db.QueryContext(ctx, `SELECT tm.id::text,tm.user_id::text,tm.role,tm.status,tm.created_at::text,COALESCE(up.full_name,''),COALESCE(up.email,'') FROM tenant_members tm LEFT JOIN user_profiles up ON up.auth_user_id=tm.user_id WHERE tm.tenant_id=$1 ORDER BY tm.created_at DESC`, tenant)
+	rows, err := h.db.QueryContext(r.Context(), `SELECT tm.id::text,tm.user_id::text,tm.role,tm.status,tm.created_at::text,COALESCE(up.full_name,''),COALESCE(up.email,'') FROM tenant_members tm LEFT JOIN user_profiles up ON up.auth_user_id=tm.user_id WHERE tm.tenant_id=$1 ORDER BY tm.created_at DESC`, tenant)
 	if err != nil {
 		fail(w, 500, err)
 		return
 	}
 	defer rows.Close()
-	var members []MemberItem
+	members := make([]MemberItem, 0)
 	for rows.Next() {
-		var m MemberItem
-		if err := rows.Scan(&m.ID, &m.UserID, &m.Role, &m.Status, &m.CreatedAt, &m.FullName, &m.Email); err == nil {
-			members = append(members, m)
+		var member MemberItem
+		if err := rows.Scan(&member.ID, &member.UserID, &member.Role, &member.Status, &member.CreatedAt, &member.FullName, &member.Email); err != nil {
+			fail(w, 500, err)
+			return
 		}
+		members = append(members, member)
+	}
+	if err := rows.Err(); err != nil {
+		fail(w, 500, err)
+		return
 	}
 	reply(w, 200, members)
 }
 
 type CreateMemberInput struct {
-	UserID  string `json:"userId"`
-	Role    string `json:"role"`
-	Status  string `json:"status,omitempty"`
+	UserID string `json:"userId,omitempty"`
+	Email  string `json:"email,omitempty"`
+	Role   string `json:"role"`
+	Status string `json:"status,omitempty"`
 }
 
 func (h *FeatureHandler) CreateMember(w http.ResponseWriter, r *http.Request) {
-	id, tenant, _, ok := h.scope(w, r)
+	id, tenant, station, ok := h.scope(w, r)
 	if !ok {
 		return
 	}
-	ctx := r.Context()
-	if id.Role != "OWNER" {
-		fail(w, 403, errors.New("Seul OWNER peut créer un membre"))
+	if !canManageTenantMembers(id.Role) {
+		fail(w, 403, errors.New("Seul le propriétaire peut rattacher un membre"))
 		return
 	}
 	var in CreateMemberInput
 	if !decodeBody(w, r, &in) {
 		return
 	}
-	if in.UserID == "" || in.Role == "" {
-		fail(w, 400, errors.New("userId et role requis"))
+	in.UserID = strings.TrimSpace(in.UserID)
+	in.Email = strings.TrimSpace(in.Email)
+	in.Role = strings.ToUpper(strings.TrimSpace(in.Role))
+	in.Status = strings.ToUpper(strings.TrimSpace(in.Status))
+	if (in.UserID == "" && in.Email == "") || (in.Status != "" && in.Status != "ACTIVE") {
+		fail(w, 400, errors.New("Un compte existant confirmé et le statut ACTIVE sont requis"))
 		return
 	}
 	if in.Role != "OWNER" && in.Role != "MANAGER" {
 		fail(w, 400, errors.New("Rôle invalide"))
 		return
 	}
-	status := in.Status
-	if status == "" {
-		status = "ACTIVE"
+	actorID, err := uuid.Parse(id.Subject)
+	if err != nil {
+		fail(w, 401, errors.New("Identité utilisateur invalide"))
+		return
 	}
-	mid := uuid.NewString()
-	_, err := h.db.ExecContext(ctx, `INSERT INTO tenant_members(id,user_id,tenant_id,role,status) VALUES($1,$2,$3,$4,$5) ON CONFLICT (user_id,tenant_id) DO UPDATE SET role=EXCLUDED.role,status=EXCLUDED.status,updated_at=NOW()`, mid, in.UserID, tenant, in.Role, status)
+
+	tx, err := h.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		fail(w, 500, err)
 		return
 	}
-	_ = id
-	reply(w, 201, map[string]any{"ok": true, "memberId": mid})
+	defer tx.Rollback()
+
+	var userID, email, fullName string
+	var emailConfirmed bool
+	if in.UserID != "" {
+		parsedID, parseErr := uuid.Parse(in.UserID)
+		if parseErr != nil {
+			fail(w, 400, errors.New("Identifiant utilisateur invalide"))
+			return
+		}
+		err = tx.QueryRowContext(r.Context(), `SELECT id::text,COALESCE(email,''),COALESCE(raw_user_meta_data->>'full_name',''),email_confirmed_at IS NOT NULL FROM auth.users WHERE id=$1 FOR UPDATE`, parsedID.String()).Scan(&userID, &email, &fullName, &emailConfirmed)
+	} else {
+		parsedEmail, parseErr := mail.ParseAddress(in.Email)
+		if parseErr != nil || parsedEmail.Address != in.Email {
+			fail(w, 400, errors.New("Adresse e-mail invalide"))
+			return
+		}
+		err = tx.QueryRowContext(r.Context(), `SELECT id::text,COALESCE(email,''),COALESCE(raw_user_meta_data->>'full_name',''),email_confirmed_at IS NOT NULL FROM auth.users WHERE lower(email)=lower($1) LIMIT 1 FOR UPDATE`, in.Email).Scan(&userID, &email, &fullName, &emailConfirmed)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		fail(w, 404, errors.New("Aucun compte Supabase correspondant n'a été trouvé"))
+		return
+	}
+	if err != nil {
+		fail(w, 500, err)
+		return
+	}
+	if !emailConfirmed {
+		fail(w, 409, errors.New("Le compte doit confirmer son adresse e-mail avant son rattachement"))
+		return
+	}
+	if in.Email != "" && !strings.EqualFold(in.Email, email) {
+		fail(w, 400, errors.New("L'adresse fournie ne correspond pas à l'identifiant du compte"))
+		return
+	}
+	if userID == actorID.String() {
+		fail(w, 409, errors.New("Le compte propriétaire est déjà rattaché à cette entreprise"))
+		return
+	}
+	var alreadyLinked bool
+	if err := tx.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM erp_memberships WHERE user_id=$1)`, userID).Scan(&alreadyLinked); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	if alreadyLinked {
+		fail(w, 409, errors.New("Ce compte est déjà rattaché à une entreprise"))
+		return
+	}
+	var entitlementsJSON []byte
+	if err := tx.QueryRowContext(r.Context(), `SELECT p.entitlements FROM tenants t JOIN subscription_plans p ON p.code=t.plan_code WHERE t.id=$1 FOR UPDATE OF t`, tenant).Scan(&entitlementsJSON); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	var memberCount int
+	if err := tx.QueryRowContext(r.Context(), `SELECT count(*) FROM erp_memberships WHERE tenant_id=$1`, tenant).Scan(&memberCount); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	maxUsers := decodePlanEntitlements(entitlementsJSON).MaxUsers
+	if maxUsers > 0 && memberCount >= maxUsers {
+		fail(w, 403, errors.New("La limite d'utilisateurs de votre forfait est atteinte"))
+		return
+	}
+
+	memberID := uuid.NewString()
+	if err := tx.QueryRowContext(r.Context(), `INSERT INTO tenant_members(id,user_id,tenant_id,role,invited_by,status) VALUES($1,$2,$3,$4,$5,'ACTIVE') RETURNING id::text`, memberID, userID, tenant, in.Role, actorID.String()).Scan(&memberID); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	if _, err := tx.ExecContext(r.Context(), `INSERT INTO station_memberships(user_id,station_id,role,is_primary) VALUES($1,$2,$3,true) ON CONFLICT(user_id,station_id) DO UPDATE SET role=EXCLUDED.role,is_primary=true`, userID, station, in.Role); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	if in.Role == "OWNER" {
+		if _, err := tx.ExecContext(r.Context(), `INSERT INTO erp_memberships(user_id,tenant_id,station_id,station_ids,role) VALUES($1,$2,NULL,'{}'::uuid[],'TENANT_ADMIN')`, userID, tenant); err != nil {
+			fail(w, 500, err)
+			return
+		}
+	} else if _, err := tx.ExecContext(r.Context(), `INSERT INTO erp_memberships(user_id,tenant_id,station_id,station_ids,role) VALUES($1,$2,$3,ARRAY[$3]::uuid[],'STATION_MANAGER')`, userID, tenant, station); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	if _, err := tx.ExecContext(r.Context(), `INSERT INTO user_profiles(auth_user_id,email,full_name) VALUES($1,$2,NULLIF($3,'')) ON CONFLICT(auth_user_id) DO UPDATE SET email=EXCLUDED.email,full_name=COALESCE(NULLIF(EXCLUDED.full_name,''),user_profiles.full_name),updated_at=NOW()`, userID, email, fullName); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	reply(w, 201, map[string]any{"ok": true, "memberId": memberID, "email": email, "message": "Membre rattaché. Il doit se reconnecter pour recevoir ses nouveaux droits."})
 }
 
 type UpdateMemberInput struct {
@@ -3039,30 +3588,98 @@ type UpdateMemberInput struct {
 }
 
 func (h *FeatureHandler) UpdateMember(w http.ResponseWriter, r *http.Request) {
-	id, tenant, _, ok := h.scope(w, r)
+	id, tenant, station, ok := h.scope(w, r)
 	if !ok {
 		return
 	}
-	ctx := r.Context()
-	if id.Role != "OWNER" {
-		fail(w, 403, errors.New("Seul OWNER peut modifier un membre"))
+	if !canManageTenantMembers(id.Role) {
+		fail(w, 403, errors.New("Seul le propriétaire peut modifier un membre"))
 		return
 	}
-	memberID := chi.URLParam(r, "id")
-	if memberID == "" {
-		fail(w, 400, errors.New("ID membre requis"))
+	memberID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		fail(w, 400, errors.New("Identifiant membre invalide"))
 		return
 	}
 	var in UpdateMemberInput
 	if !decodeBody(w, r, &in) {
 		return
 	}
-	_, err := h.db.ExecContext(ctx, `UPDATE tenant_members SET role=COALESCE($1,role),status=COALESCE($2,status),updated_at=NOW() WHERE id=$3 AND tenant_id=$4`, in.Role, in.Status, memberID, tenant)
+	in.Role = strings.ToUpper(strings.TrimSpace(in.Role))
+	in.Status = strings.ToUpper(strings.TrimSpace(in.Status))
+	if in.Role != "" && in.Role != "OWNER" && in.Role != "MANAGER" {
+		fail(w, 400, errors.New("Rôle invalide"))
+		return
+	}
+	if in.Status != "" && in.Status != "ACTIVE" && in.Status != "SUSPENDED" {
+		fail(w, 400, errors.New("Statut invalide"))
+		return
+	}
+	if in.Role == "" && in.Status == "" {
+		fail(w, 400, errors.New("Aucun champ à modifier"))
+		return
+	}
+
+	tx, err := h.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		fail(w, 500, err)
 		return
 	}
-	_ = id
+	defer tx.Rollback()
+	var userID, currentRole, currentStatus string
+	err = tx.QueryRowContext(r.Context(), `SELECT user_id::text,role,status FROM tenant_members WHERE id=$1 AND tenant_id=$2 FOR UPDATE`, memberID.String(), tenant).Scan(&userID, &currentRole, &currentStatus)
+	if errors.Is(err, sql.ErrNoRows) {
+		fail(w, 404, errors.New("Membre introuvable"))
+		return
+	}
+	if err != nil {
+		fail(w, 500, err)
+		return
+	}
+	nextRole := currentRole
+	if in.Role != "" {
+		nextRole = in.Role
+	}
+	nextStatus := currentStatus
+	if in.Status != "" {
+		nextStatus = in.Status
+	}
+	if userID == id.Subject && (nextStatus == "SUSPENDED" || nextRole != currentRole) {
+		fail(w, 409, errors.New("Vous ne pouvez pas suspendre ou rétrograder votre propre compte"))
+		return
+	}
+	if _, err := tx.ExecContext(r.Context(), `UPDATE tenant_members SET role=$1,status=$2,updated_at=NOW() WHERE id=$3 AND tenant_id=$4`, nextRole, nextStatus, memberID.String(), tenant); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	if nextStatus == "SUSPENDED" {
+		if _, err := tx.ExecContext(r.Context(), `DELETE FROM erp_memberships WHERE user_id=$1 AND tenant_id=$2`, userID, tenant); err != nil {
+			fail(w, 500, err)
+			return
+		}
+	} else {
+		var memberStation string
+		err = tx.QueryRowContext(r.Context(), `SELECT sm.station_id::text FROM station_memberships sm JOIN stations s ON s.id=sm.station_id WHERE sm.user_id=$1 AND s.tenant_id=$2 AND s.is_active ORDER BY sm.is_primary DESC,sm.created_at LIMIT 1`, userID, tenant).Scan(&memberStation)
+		if errors.Is(err, sql.ErrNoRows) {
+			memberStation = station
+		} else if err != nil {
+			fail(w, 500, err)
+			return
+		}
+		if nextRole == "OWNER" {
+			if _, err := tx.ExecContext(r.Context(), `INSERT INTO erp_memberships(user_id,tenant_id,station_id,station_ids,role) VALUES($1,$2,NULL,'{}'::uuid[],'TENANT_ADMIN') ON CONFLICT(user_id,tenant_id) DO UPDATE SET station_id=NULL,station_ids='{}'::uuid[],role=EXCLUDED.role`, userID, tenant); err != nil {
+				fail(w, 500, err)
+				return
+			}
+		} else if _, err := tx.ExecContext(r.Context(), `INSERT INTO erp_memberships(user_id,tenant_id,station_id,station_ids,role) VALUES($1,$2,$3,ARRAY[$3]::uuid[],'STATION_MANAGER') ON CONFLICT(user_id,tenant_id) DO UPDATE SET station_id=EXCLUDED.station_id,station_ids=EXCLUDED.station_ids,role=EXCLUDED.role`, userID, tenant, memberStation); err != nil {
+			fail(w, 500, err)
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		fail(w, 500, err)
+		return
+	}
 	reply(w, 200, map[string]any{"ok": true})
 }
 
@@ -3072,16 +3689,25 @@ func (h *FeatureHandler) MemberPermissions(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	ctx := r.Context()
-	if id.Role != "OWNER" && id.Role != "MANAGER" && id.Role != "SUPERADMIN" {
+	if !canViewTenantMembers(id.Role) {
 		fail(w, 403, errors.New("Accès réservé"))
 		return
 	}
-	userID := chi.URLParam(r, "id")
-	if userID == "" {
-		fail(w, 400, errors.New("ID utilisateur requis"))
+	userID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		fail(w, 400, errors.New("Identifiant utilisateur invalide"))
 		return
 	}
-	rows, err := h.db.QueryContext(ctx, `SELECT p.slug,COALESCE(uo.allowed, TRUE) as allowed FROM permissions p LEFT JOIN user_permission_overrides uo ON uo.permission_id=p.id AND uo.user_id=$1 AND uo.tenant_id=$2 WHERE EXISTS (SELECT 1 FROM role_permissions rp JOIN roles r ON r.id=rp.role_id WHERE rp.permission_id=p.id AND r.tenant_id=$2) OR uo.user_id IS NOT NULL ORDER BY p.slug`, userID, tenant)
+	var memberExists bool
+	if err := h.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM erp_memberships WHERE user_id=$1 AND tenant_id=$2)`, userID.String(), tenant).Scan(&memberExists); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	if !memberExists {
+		fail(w, 404, errors.New("Membre introuvable dans cette entreprise"))
+		return
+	}
+	rows, err := h.db.QueryContext(ctx, `SELECT p.slug,COALESCE(uo.allowed, TRUE) as allowed FROM permissions p LEFT JOIN user_permission_overrides uo ON uo.permission_id=p.id AND uo.user_id=$1 AND uo.tenant_id=$2 WHERE EXISTS (SELECT 1 FROM role_permissions rp JOIN roles r ON r.id=rp.role_id WHERE rp.permission_id=p.id AND r.tenant_id=$2) OR uo.user_id IS NOT NULL ORDER BY p.slug`, userID.String(), tenant)
 	if err != nil {
 		fail(w, 500, err)
 		return
@@ -3111,13 +3737,13 @@ func (h *FeatureHandler) UpdateMemberPermissions(w http.ResponseWriter, r *http.
 		return
 	}
 	ctx := r.Context()
-	if id.Role != "OWNER" {
-		fail(w, 403, errors.New("Seul OWNER peut modifier les permissions"))
+	if !canManageTenantMembers(id.Role) {
+		fail(w, 403, errors.New("Seul le propriétaire peut modifier les permissions"))
 		return
 	}
-	userID := chi.URLParam(r, "id")
-	if userID == "" {
-		fail(w, 400, errors.New("ID utilisateur requis"))
+	userID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		fail(w, 400, errors.New("Identifiant utilisateur invalide"))
 		return
 	}
 	var in UpdateMemberPermissionsInput
@@ -3130,14 +3756,28 @@ func (h *FeatureHandler) UpdateMemberPermissions(w http.ResponseWriter, r *http.
 		return
 	}
 	defer tx.Rollback()
+	var memberExists bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM erp_memberships WHERE user_id=$1 AND tenant_id=$2)`, userID.String(), tenant).Scan(&memberExists); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	if !memberExists {
+		fail(w, 404, errors.New("Membre introuvable dans cette entreprise"))
+		return
+	}
+	actorID, err := uuid.Parse(id.Subject)
+	if err != nil {
+		fail(w, 401, errors.New("Identité utilisateur invalide"))
+		return
+	}
 	for slug, allowed := range in.Permissions {
 		var permID string
 		err = tx.QueryRowContext(ctx, `SELECT id::text FROM permissions WHERE slug=$1`, slug).Scan(&permID)
 		if err != nil {
 			continue
 		}
-		_, _ = tx.ExecContext(ctx, `INSERT INTO user_permission_overrides(id,user_id,tenant_id,permission_id,allowed,granted_by) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT (user_id,permission_id) DO UPDATE SET allowed=EXCLUDED.allowed,granted_by=EXCLUDED.granted_by,granted_at=NOW()`, uuid.NewString(), userID, tenant, permID, allowed, id.Email)
-		_, _ = tx.ExecContext(ctx, `INSERT INTO permission_audit_logs(id,tenant_id,actor_user_id,target_user_id,permission_slug,previous_allowed,new_allowed,reason) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, uuid.NewString(), tenant, id.Email, userID, slug, nil, allowed, "MISE_A_JOUR_PERMISSIONS_OWNER")
+		_, _ = tx.ExecContext(ctx, `INSERT INTO user_permission_overrides(id,user_id,tenant_id,permission_id,allowed,granted_by) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT (user_id,permission_id) DO UPDATE SET allowed=EXCLUDED.allowed,granted_by=EXCLUDED.granted_by,granted_at=NOW()`, uuid.NewString(), userID.String(), tenant, permID, allowed, actorID.String())
+		_, _ = tx.ExecContext(ctx, `INSERT INTO permission_audit_logs(id,tenant_id,actor_user_id,target_user_id,permission_slug,previous_allowed,new_allowed,reason) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, uuid.NewString(), tenant, actorID.String(), userID.String(), slug, nil, allowed, "MISE_A_JOUR_PERMISSIONS_OWNER")
 	}
 	if err = tx.Commit(); err != nil {
 		fail(w, 500, err)
@@ -3219,8 +3859,8 @@ func (h *FeatureHandler) CreateRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	if id.Role != "OWNER" {
-		fail(w, 403, errors.New("Seul OWNER peut créer un rôle"))
+	if !canManageTenantMembers(id.Role) {
+		fail(w, 403, errors.New("Seul le propriétaire peut créer un rôle"))
 		return
 	}
 	var in CreateRoleInput
@@ -3697,19 +4337,16 @@ func (h *FeatureHandler) ListWashOrders(w http.ResponseWriter, r *http.Request) 
 }
 
 type CreateWashOrderInput struct {
-	CustomerID    string `json:"customerId,omitempty"`
-	VehicleID     string `json:"vehicleId,omitempty"`
-	LicensePlate  string `json:"licensePlate"`
-	VehicleModel  string `json:"vehicleModel"`
-	Category      string `json:"category"`
-	ServiceID     string `json:"serviceId,omitempty"`
-	BasePriceFCFA int    `json:"basePriceFCFA"`
-	OptionsPrice  int    `json:"optionsPriceFCFA,omitempty"`
-	DiscountFCFA  int    `json:"discountFCFA,omitempty"`
+	CustomerID   string `json:"customerId,omitempty"`
+	VehicleID    string `json:"vehicleId,omitempty"`
+	LicensePlate string `json:"licensePlate"`
+	VehicleModel string `json:"vehicleModel"`
+	Category     string `json:"category"`
+	ServiceID    string `json:"serviceId"`
 }
 
 func (h *FeatureHandler) CreateWashOrder(w http.ResponseWriter, r *http.Request) {
-	id, tenant, station, ok := h.scope(w, r)
+	_, tenant, station, ok := h.scope(w, r)
 	if !ok {
 		return
 	}
@@ -3718,23 +4355,91 @@ func (h *FeatureHandler) CreateWashOrder(w http.ResponseWriter, r *http.Request)
 	if !decodeBody(w, r, &in) {
 		return
 	}
-	if in.LicensePlate == "" || in.VehicleModel == "" || in.Category == "" || in.BasePriceFCFA < 0 {
-		fail(w, 400, errors.New("Données de commande invalides"))
+	in.CustomerID = strings.TrimSpace(in.CustomerID)
+	in.VehicleID = strings.TrimSpace(in.VehicleID)
+	in.LicensePlate = strings.ToUpper(strings.TrimSpace(in.LicensePlate))
+	in.VehicleModel = strings.TrimSpace(in.VehicleModel)
+	in.Category = strings.ToUpper(strings.TrimSpace(in.Category))
+	in.ServiceID = strings.TrimSpace(in.ServiceID)
+	if in.LicensePlate == "" || in.VehicleModel == "" || in.Category == "" || in.ServiceID == "" {
+		fail(w, 400, errors.New("Véhicule, catégorie et prestation requis"))
 		return
 	}
-	oid := uuid.NewString()
-	orderNumber := fmt.Sprintf("WO-%s", strings.ToUpper(oid[:8]))
-	total := in.BasePriceFCFA + in.OptionsPrice - in.DiscountFCFA
-	if total < 0 {
-		total = 0
+	if _, err := uuid.Parse(in.ServiceID); err != nil {
+		fail(w, 400, errors.New("Identifiant de prestation invalide"))
+		return
 	}
-	_, err := h.db.ExecContext(ctx, `INSERT INTO wash_orders(id,tenant_id,station_id,order_number,customer_id,vehicle_id,license_plate,vehicle_model,category,service_id,service_name,base_price_fcfa,options_price_fcfa,discount_fcfa,total_fcfa,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,COALESCE((SELECT name FROM services WHERE id=$11),''),$12,$13,$14,$15,'EN_ATTENTE')`, oid, tenant, station, orderNumber, in.CustomerID, in.VehicleID, in.LicensePlate, in.VehicleModel, in.Category, in.ServiceID, in.BasePriceFCFA, in.OptionsPrice, in.DiscountFCFA, total)
+	if in.CustomerID != "" {
+		if _, err := uuid.Parse(in.CustomerID); err != nil {
+			fail(w, 400, errors.New("Identifiant de client invalide"))
+			return
+		}
+		var exists bool
+		if err := h.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM customers WHERE id=$1 AND tenant_id=$2)`, in.CustomerID, tenant).Scan(&exists); err != nil {
+			fail(w, 500, err)
+			return
+		}
+		if !exists {
+			fail(w, 404, errors.New("Client introuvable dans cette entreprise"))
+			return
+		}
+	}
+	if in.VehicleID != "" {
+		if _, err := uuid.Parse(in.VehicleID); err != nil {
+			fail(w, 400, errors.New("Identifiant de véhicule invalide"))
+			return
+		}
+		var exists bool
+		if err := h.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM vehicles WHERE id=$1 AND tenant_id=$2 AND is_active)`, in.VehicleID, tenant).Scan(&exists); err != nil {
+			fail(w, 500, err)
+			return
+		}
+		if !exists {
+			fail(w, 404, errors.New("Véhicule introuvable dans cette entreprise"))
+			return
+		}
+	}
+
+	var basePrice int64
+	err := h.db.QueryRowContext(ctx, `
+		SELECT sp.price_fcfa
+		FROM services s
+		JOIN service_prices sp ON sp.service_id=s.id
+		JOIN vehicle_categories vc ON vc.id=sp.vehicle_category_id
+		WHERE s.id=$1 AND s.tenant_id=$2 AND s.is_active
+		  AND vc.tenant_id=$2 AND vc.is_active
+		  AND (UPPER(vc.slug)=UPPER($3) OR UPPER(vc.name)=UPPER($3))`, in.ServiceID, tenant, in.Category).Scan(&basePrice)
+	if errors.Is(err, sql.ErrNoRows) {
+		fail(w, 404, errors.New("Prestation ou tarif introuvable pour cette catégorie"))
+		return
+	}
 	if err != nil {
 		fail(w, 500, err)
 		return
 	}
-	_ = id
-	reply(w, 201, map[string]any{"ok": true, "id": oid, "orderNumber": orderNumber, "totalFCFA": total})
+	if basePrice < 0 || basePrice > int64(^uint32(0)>>1) {
+		fail(w, 409, errors.New("Tarif enregistré hors limites"))
+		return
+	}
+
+	oid := uuid.NewString()
+	orderNumber := fmt.Sprintf("WO-%s", strings.ToUpper(oid[:8]))
+	_, err = h.db.ExecContext(ctx, `
+		INSERT INTO wash_orders(
+			id,tenant_id,station_id,order_number,customer_id,vehicle_id,
+			license_plate,vehicle_model,category,service_id,service_name,
+			base_price_fcfa,options_price_fcfa,discount_fcfa,total_fcfa,status
+		) VALUES(
+			$1,$2,$3,$4,NULLIF($5,'')::uuid,NULLIF($6,'')::uuid,
+			$7,$8,$9,$10,COALESCE((SELECT name FROM services WHERE id=$10 AND tenant_id=$2),''),
+			$11,0,0,$11,'EN_ATTENTE'
+		)`, oid, tenant, station, orderNumber, in.CustomerID, in.VehicleID,
+		in.LicensePlate, in.VehicleModel, in.Category, in.ServiceID, basePrice)
+	if err != nil {
+		fail(w, 500, err)
+		return
+	}
+	reply(w, 201, map[string]any{"ok": true, "id": oid, "orderNumber": orderNumber, "totalFCFA": basePrice})
 }
 
 type UpdateWashOrderInput struct {
@@ -3885,10 +4590,12 @@ func (h *FeatureHandler) AdminListTenants(w http.ResponseWriter, r *http.Request
 }
 
 type AdminPlanItem struct {
-	Code             string `json:"code"`
-	Name             string `json:"name"`
-	MonthlyPriceFCFA int    `json:"monthlyPriceFCFA"`
-	UpdatedAt        string `json:"updatedAt"`
+	Code             string             `json:"code"`
+	Name             string             `json:"name"`
+	Description      string             `json:"description"`
+	MonthlyPriceFCFA int                `json:"monthlyPriceFCFA"`
+	Entitlements     WSPlanEntitlements `json:"entitlements"`
+	UpdatedAt        string             `json:"updatedAt"`
 }
 
 func (h *FeatureHandler) AdminListPlans(w http.ResponseWriter, r *http.Request) {
@@ -3901,7 +4608,7 @@ func (h *FeatureHandler) AdminListPlans(w http.ResponseWriter, r *http.Request) 
 		fail(w, 403, errors.New("Accès réservé au SuperAdmin"))
 		return
 	}
-	rows, err := h.db.QueryContext(ctx, `SELECT code,name,COALESCE(monthly_price_fcfa,0),to_char(updated_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM subscription_plans ORDER BY name`)
+	rows, err := h.db.QueryContext(ctx, `SELECT code,name,COALESCE(description,''),COALESCE(monthly_price_fcfa,0),entitlements,to_char(updated_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM subscription_plans ORDER BY name`)
 	if err != nil {
 		fail(w, 500, err)
 		return
@@ -3910,7 +4617,9 @@ func (h *FeatureHandler) AdminListPlans(w http.ResponseWriter, r *http.Request) 
 	var items []AdminPlanItem
 	for rows.Next() {
 		var p AdminPlanItem
-		if err := rows.Scan(&p.Code, &p.Name, &p.MonthlyPriceFCFA, &p.UpdatedAt); err == nil {
+		var entitlements []byte
+		if err := rows.Scan(&p.Code, &p.Name, &p.Description, &p.MonthlyPriceFCFA, &entitlements, &p.UpdatedAt); err == nil {
+			p.Entitlements = decodePlanEntitlements(entitlements)
 			items = append(items, p)
 		}
 	}
@@ -3918,7 +4627,9 @@ func (h *FeatureHandler) AdminListPlans(w http.ResponseWriter, r *http.Request) 
 }
 
 type AdminUpdatePlanInput struct {
-	MonthlyPriceFCFA int `json:"monthlyPriceFCFA"`
+	Description      *string             `json:"description"`
+	MonthlyPriceFCFA *int                `json:"monthlyPriceFCFA"`
+	Entitlements     *WSPlanEntitlements `json:"entitlements"`
 }
 
 func (h *FeatureHandler) AdminUpdatePlan(w http.ResponseWriter, r *http.Request) {
@@ -3931,18 +4642,50 @@ func (h *FeatureHandler) AdminUpdatePlan(w http.ResponseWriter, r *http.Request)
 		fail(w, 403, errors.New("Accès réservé au SuperAdmin"))
 		return
 	}
-	planID := chi.URLParam(r, "id")
-	if planID == "" {
-		fail(w, 400, errors.New("ID plan requis"))
+	planCode := strings.TrimSpace(chi.URLParam(r, "id"))
+	if planCode == "" {
+		fail(w, 400, errors.New("Code de plan requis"))
 		return
 	}
 	var in AdminUpdatePlanInput
 	if !decodeBody(w, r, &in) {
 		return
 	}
-	_, err := h.db.ExecContext(ctx, `UPDATE subscription_plans SET monthly_price_fcfa=$1,updated_at=NOW() WHERE code=$2`, in.MonthlyPriceFCFA, planID)
+	if in.Description == nil && in.MonthlyPriceFCFA == nil && in.Entitlements == nil {
+		fail(w, 400, errors.New("Aucun champ de plan à mettre à jour"))
+		return
+	}
+	if in.MonthlyPriceFCFA != nil && *in.MonthlyPriceFCFA < 0 {
+		fail(w, 400, errors.New("Le tarif mensuel ne peut pas être négatif"))
+		return
+	}
+	if in.Description != nil {
+		cleanDescription := strings.TrimSpace(*in.Description)
+		in.Description = &cleanDescription
+	}
+	var entitlementsJSON any
+	if in.Entitlements != nil {
+		if in.Entitlements.MaxStations < 1 || in.Entitlements.MaxUsers < 1 {
+			fail(w, 400, errors.New("Limites d'offre invalides"))
+			return
+		}
+		raw, err := json.Marshal(in.Entitlements)
+		if err != nil {
+			fail(w, 400, errors.New("Droits du plan invalides"))
+			return
+		}
+		entitlementsJSON = string(raw)
+	}
+	result, err := h.db.ExecContext(ctx, `UPDATE subscription_plans SET description=COALESCE($1,description),monthly_price_fcfa=COALESCE($2,monthly_price_fcfa),entitlements=COALESCE($3::jsonb,entitlements),updated_at=NOW() WHERE code=$4`, in.Description, in.MonthlyPriceFCFA, entitlementsJSON, planCode)
 	if err != nil {
 		fail(w, 500, err)
+		return
+	}
+	if affected, err := result.RowsAffected(); err != nil {
+		fail(w, 500, err)
+		return
+	} else if affected == 0 {
+		fail(w, 404, errors.New("Plan introuvable"))
 		return
 	}
 	reply(w, 200, map[string]any{"ok": true})
@@ -4271,9 +5014,9 @@ func (h *FeatureHandler) AdminAddSupportMessage(w http.ResponseWriter, r *http.R
 	reply(w, 201, map[string]any{"ok": true, "messageId": mid})
 }
 
-func (h *FeatureHandler) getCachedIdempotency(ctx context.Context, tenant, key string) (map[string]any, error) {
+func (h *FeatureHandler) getCachedIdempotency(ctx context.Context, tenant, key, endpoint string) (map[string]any, error) {
 	var responseJSON []byte
-	err := h.db.QueryRowContext(ctx, `SELECT response_json FROM idempotency_records WHERE tenant_id=$1 AND idempotency_key=$2 AND (endpoint LIKE '/api/v1/app/cash/%' OR endpoint = '/api/v1/app/orders')`, tenant, key).Scan(&responseJSON)
+	err := h.db.QueryRowContext(ctx, `SELECT response_json FROM idempotency_records WHERE tenant_id=$1 AND idempotency_key=$2 AND endpoint=$3`, tenant, key, endpoint).Scan(&responseJSON)
 	if err != nil {
 		return nil, err
 	}
@@ -4284,7 +5027,29 @@ func (h *FeatureHandler) getCachedIdempotency(ctx context.Context, tenant, key s
 	return resp, nil
 }
 
-func (h *FeatureHandler) recordIdempotency(ctx context.Context, tenant, key, endpoint string, response map[string]any) {
-	responseJSON, _ := json.Marshal(response)
-	_, _ = h.db.ExecContext(ctx, `INSERT INTO idempotency_records(tenant_id,idempotency_key,endpoint,response_json) VALUES($1,$2,$3,$4) ON CONFLICT (tenant_id,idempotency_key) DO UPDATE SET endpoint=EXCLUDED.endpoint,response_json=EXCLUDED.response_json,created_at=NOW()`, tenant, key, endpoint, responseJSON)
+var errIdempotencyConflict = errors.New("Clé d'idempotence déjà utilisée")
+
+func failIdempotency(w http.ResponseWriter, err error) {
+	if errors.Is(err, errIdempotencyConflict) {
+		fail(w, 409, err)
+		return
+	}
+	fail(w, 500, err)
+}
+
+func (h *FeatureHandler) recordIdempotency(ctx context.Context, exec sqlExecutor, tenant, key, endpoint string, response map[string]any) error {
+	responseJSON, err := json.Marshal(response)
+	if err != nil {
+		return err
+	}
+	result, err := exec.ExecContext(ctx, `INSERT INTO idempotency_records(tenant_id,idempotency_key,endpoint,response_json) VALUES($1,$2,$3,$4) ON CONFLICT (tenant_id,idempotency_key) DO NOTHING`, tenant, key, endpoint, responseJSON)
+	if err != nil {
+		return err
+	}
+	if affected, err := result.RowsAffected(); err != nil {
+		return err
+	} else if affected == 0 {
+		return errIdempotencyConflict
+	}
+	return nil
 }

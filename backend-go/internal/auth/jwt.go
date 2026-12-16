@@ -20,6 +20,7 @@ import (
 
 type Identity struct {
 	Subject, Email, Role, TenantID, StationID string
+	ExpiresAt                                 int64
 	Stations                                  []string
 }
 type contextKey struct{}
@@ -165,7 +166,7 @@ func (v *Verifier) Verify(token string) (Identity, error) {
 	if c.Sub == "" || c.Exp == 0 || c.Exp <= now || (c.Nbf != 0 && c.Nbf > now) {
 		return Identity{}, errors.New("JWT expiré ou sans sujet")
 	}
-	if v.URL != "" && c.Iss != "" && c.Iss != v.URL+"/auth/v1" {
+	if v.URL != "" && c.Iss != v.URL+"/auth/v1" {
 		return Identity{}, errors.New("émetteur JWT invalide")
 	}
 	if len(c.Aud) == 0 {
@@ -199,7 +200,7 @@ func (v *Verifier) Verify(token string) (Identity, error) {
 	if role == "" {
 		role = value(c.Metadata, "role")
 	}
-	if role == "" || (role != "SUPERADMIN" && role != "TENANT_ADMIN" && role != "STATION_MANAGER" && role != "CASHIER") {
+	if role == "" || (role != "SUPERADMIN" && role != "OWNER" && role != "MANAGER" && role != "TENANT_ADMIN" && role != "STATION_MANAGER" && role != "CASHIER") {
 		return Identity{}, errors.New("rôle ERP non attribué")
 	}
 	tenant := value(c.Metadata, "tenant_id")
@@ -224,7 +225,7 @@ func (v *Verifier) Verify(token string) (Identity, error) {
 	if tenant == "" && role != "SUPERADMIN" {
 		return Identity{}, errors.New("entreprise non attribuée")
 	}
-	return Identity{Subject: c.Sub, Email: c.Email, Role: role, TenantID: tenant, StationID: station, Stations: stations}, nil
+	return Identity{Subject: c.Sub, Email: c.Email, Role: role, TenantID: tenant, StationID: station, ExpiresAt: c.Exp, Stations: stations}, nil
 }
 func (v *Verifier) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -274,5 +275,5 @@ func (id Identity) Scope(tenant, station string) (string, string, error) {
 	return tenant, station, nil
 }
 func (id Identity) Manager() bool {
-	return id.Role == "TENANT_ADMIN" || id.Role == "STATION_MANAGER" || id.Role == "SUPERADMIN"
+	return id.Role == "OWNER" || id.Role == "MANAGER" || id.Role == "TENANT_ADMIN" || id.Role == "STATION_MANAGER" || id.Role == "SUPERADMIN"
 }

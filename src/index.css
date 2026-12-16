@@ -25,6 +25,12 @@
   .dark body {
     letter-spacing: 0.005em;
   }
+
+  /* Defaults for touch controls; Tailwind sizing utilities remain authoritative. */
+  button, [role="button"], input, select, textarea, a {
+    min-height: 44px;
+    min-width: 44px;
+  }
 }
 
 /* Pronounced, professional multi-layer border & elevation system */
@@ -217,12 +223,6 @@ html, body {
   padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
 }
 
-/* Ensure all interactive elements are at least 44x44 CSS px */
-button, [role="button"], input, select, textarea, a {
-  min-height: 44px;
-  min-width: 44px;
-}
-
 /* Touch active feedback */
 button:active, [role="button"]:active {
   transform: scale(0.98);
@@ -238,15 +238,17 @@ button:active, [role="button"]:active {
   }
 }
 
-/* Compact typography on small screens */
+/* Compact safe-area padding on small screens without overriding component typography. */
 @media (max-width: 640px) {
-  h1 { font-size: 1.25rem; }
-  h2 { font-size: 1.125rem; }
-  .text-sm { font-size: 0.875rem; }
-  .text-xs { font-size: 0.75rem; }
-  .leading-none { line-height: 1; }
   .pb-safe {
     padding-bottom: max(1rem, env(safe-area-inset-bottom));
+  }
+}
+
+/* Keep scrollable content clear of the fixed mobile navigation and device home indicator. */
+@media (max-width: 1023px) {
+  .pb-mobile-nav-safe {
+    padding-bottom: calc(4rem + max(1rem, env(safe-area-inset-bottom)));
   }
 }
 
