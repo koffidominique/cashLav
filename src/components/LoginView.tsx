@@ -718,8 +718,8 @@ export function LoginView({
       </aside>
 
       <main className="relative flex min-h-[70vh] items-center justify-center px-4 py-7 sm:px-8 sm:py-10 lg:min-h-screen lg:px-8 xl:px-12">
-        <div className={`w-full ${isOnboarding ? 'max-w-[700px]' : 'max-w-[470px]'}`}>
-          <section className={`rounded-[28px] border border-slate-200/80 bg-white/95 shadow-[0_26px_80px_-38px_rgba(15,23,42,0.28)] backdrop-blur-xl dark:border-white/10 dark:bg-[#111925]/95 dark:shadow-[0_32px_90px_-38px_rgba(0,0,0,0.85)] ${isOnboarding ? 'p-5 sm:p-8 xl:p-9' : 'p-6 sm:p-9'}`}>
+        <div className={`auth-rainbow-frame w-full ${isOnboarding ? 'max-w-[700px]' : 'max-w-[470px]'}`}>
+          <section className={`auth-rainbow-card rounded-[28px] bg-white/95 shadow-[0_26px_80px_-38px_rgba(15,23,42,0.28)] backdrop-blur-xl dark:bg-[#111925]/95 dark:shadow-[0_32px_90px_-38px_rgba(0,0,0,0.85)] ${isOnboarding ? 'p-5 sm:p-8 xl:p-9' : 'p-6 sm:p-9'}`}>
             {statusContent}
 
             {isOnboarding ? (

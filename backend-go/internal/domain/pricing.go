@@ -28,7 +28,7 @@ func NormalizeStoredCommissionRate(rate float64) (float64, error) {
 		}
 		rate /= 100
 	}
-	if rate > MaxWasherCommissionPercent/100 {
+	if rate > float64(MaxWasherCommissionPercent)/100 {
 		return 0, errors.New("taux de commission hors limites")
 	}
 	return rate, nil
@@ -37,10 +37,11 @@ func NormalizeStoredCommissionRate(rate float64) (float64, error) {
 // CommissionRatePercent converts the persisted fraction (or a legacy whole
 // percentage) to the integer-percent DTO consumed by the frontend.
 func CommissionRatePercent(rate float64) float64 {
-	if rate >= 1 && rate <= 100 {
-		return rate
+	normalized, err := NormalizeStoredCommissionRate(rate)
+	if err != nil {
+		return 0
 	}
-	return rate * 100
+	return normalized * 100
 }
 
 func CommissionForAmount(amount int, storedRate float64) (int, error) {
