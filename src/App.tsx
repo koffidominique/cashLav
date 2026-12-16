@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
@@ -48,6 +48,7 @@ import { PWAInstallButton } from './components/PWAInstallButton.tsx';
 import { LoginView } from './components/LoginView.tsx';
 import { SkeletonCard } from './components/SkeletonLoader.tsx';
 import { VerticalPowerUpDock } from './components/VerticalPowerUpDock.tsx';
+import { LiveIcon } from './components/LiveIcon.tsx';
 import type { ReceiptDocumentData } from './lib/receiptExport.ts';
 import { useOnlineStatus } from './hooks/useOnlineStatus.ts';
 import { useOfflineCashQueue } from './hooks/useOfflineCashQueue.ts';
@@ -97,9 +98,9 @@ import {
   BUTTON_TAP,
   MODAL_BACKDROP,
   MODAL_PANEL,
+  PAGE_VARIANTS,
   SPRING_MODAL,
   SPRING_SNAPPY,
-  VIEW_VARIANTS,
 } from './lib/motion.ts';
 import {
   formatInventoryQty,
@@ -209,6 +210,19 @@ export default function App() {
       navigate('/');
     }
   }, [activeTab, location.pathname, navigate]);
+
+  // Direction de navigation : pilote le glissement latéral des transitions de page
+  const prevTabRef = useRef(activeTab);
+  const [tabDirection, setTabDirection] = useState(1);
+  useEffect(() => {
+    const order = NAV_ITEMS.map((n) => n.id);
+    const prevIndex = order.indexOf(prevTabRef.current);
+    const nextIndex = order.indexOf(activeTab);
+    if (prevIndex !== nextIndex) {
+      setTabDirection(nextIndex > prevIndex ? 1 : -1);
+    }
+    prevTabRef.current = activeTab;
+  }, [activeTab]);
 
   const [showNewStationModal, setShowNewStationModal] = useState(false);
   const [newStationName, setNewStationName] = useState('');
@@ -636,7 +650,7 @@ export default function App() {
             </div>
 
             <nav className="space-y-1.5" aria-label="Navigation principale">
-              {visibleNavItems.map((item) => {
+              {visibleNavItems.map((item, navIndex) => {
                 const Icon = item.icon;
                 const active = activeTab === item.id;
                 const invAlertCount =
@@ -664,7 +678,12 @@ export default function App() {
                       />
                     )}
                     <span className="relative z-10 flex items-center gap-3 min-w-0">
-                      <Icon className="w-4 h-4 shrink-0" />
+                      <LiveIcon
+                        icon={Icon}
+                        className="w-4 h-4 shrink-0"
+                        idle="none"
+                        delay={navIndex * 0.04}
+                      />
                       <span className="truncate">{item.label}</span>
                     </span>
                     {invAlertCount > 0 && (
@@ -672,7 +691,12 @@ export default function App() {
                         title={`${invAlertCount} stock(s) critique(s)`}
                         className="relative z-10 inline-flex items-center gap-1 text-xs font-mono tabular-nums font-bold text-rose-500 shrink-0"
                       >
-                        <AlertTriangle className="w-3.5 h-3.5" />
+                        <LiveIcon
+                          icon={AlertTriangle}
+                          className="w-3.5 h-3.5"
+                          idle="wiggle"
+                          hoverable={false}
+                        />
                         <span>{invAlertCount}</span>
                       </span>
                     )}
@@ -800,7 +824,8 @@ export default function App() {
               {activeTab === 'superadmin' ? (
                 <motion.div
                   key="superadmin"
-                  variants={VIEW_VARIANTS}
+                  variants={PAGE_VARIANTS}
+                  custom={tabDirection}
                   initial="initial"
                   animate="animate"
                   exit="exit"
@@ -821,7 +846,8 @@ export default function App() {
                 workspaceLoading ? (
                   <motion.div
                     key="loading"
-                    variants={VIEW_VARIANTS}
+                    variants={PAGE_VARIANTS}
+                    custom={tabDirection}
                     initial="initial"
                     animate="animate"
                     exit="exit"
@@ -839,7 +865,8 @@ export default function App() {
                 ) : (
                   <motion.section
                     key="workspace-load-error"
-                    variants={VIEW_VARIANTS}
+                    variants={PAGE_VARIANTS}
+                    custom={tabDirection}
                     initial="initial"
                     animate="animate"
                     exit="exit"
@@ -872,7 +899,8 @@ export default function App() {
               ) : (
                 <motion.div
                   key={`${activeTab}-${workspace.activeStationId}`}
-                  variants={VIEW_VARIANTS}
+                  variants={PAGE_VARIANTS}
+                  custom={tabDirection}
                   initial="initial"
                   animate="animate"
                   exit="exit"
