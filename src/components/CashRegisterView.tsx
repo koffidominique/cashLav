@@ -2,7 +2,9 @@ import React, { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Banknote,
+  CalendarRange,
   FileDown,
+  History,
   Lock,
   MinusCircle,
   Printer,
@@ -13,7 +15,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { useOnlineStatus } from '../hooks/useOnlineStatus.ts';
-import { generateIdempotencyKey } from '../lib/api.ts';
+import { generateIdempotencyKey, type SessionContext } from '../lib/api.ts';
 import {
   buildClosureReceiptData,
   buildWashReceiptData,
@@ -25,9 +27,11 @@ import {
   BUTTON_TAP,
   CARD_HOVER_LIFT,
   EASE_OUT_EXPO,
+  SPRING_SNAPPY,
   STAGGER_CONTAINER,
   STAGGER_ITEM,
 } from '../lib/motion.ts';
+import { CashClosuresHistoryPanel } from './CashClosuresHistoryPanel.tsx';
 import {
   EXPENSE_CATEGORY_LABELS,
   formatFCFA,
@@ -41,6 +45,7 @@ import {
 
 interface CashRegisterViewProps {
   workspace: WorkspaceSnapshot;
+  sessionCtx: SessionContext;
   actorRole: UserRole;
   queuedTicketIds?: Set<string>;
   onOpenRegister: (openingFloatFCFA: number, idempotencyKey: string) => Promise<void>;
@@ -92,6 +97,7 @@ const EMPTY_DENOMS: CashDenominationCount = {
 
 export const CashRegisterView: React.FC<CashRegisterViewProps> = ({
   workspace,
+  sessionCtx,
   actorRole,
   queuedTicketIds,
   onOpenRegister,
@@ -104,7 +110,9 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({
   const isOnline = useOnlineStatus();
   const openSession = workspace.cashSessions.find((s) => s.status === 'OUVERTE');
   const activeStation = workspace.stations.find((s) => s.id === workspace.activeStationId);
+  const archivedCount = workspace.cashSessions.filter((s) => s.status === 'CLOTUREE').length;
 
+  const [cashSubTab, setCashSubTab] = useState<'ACTIVE' | 'HISTORY'>('ACTIVE');
   const [floatInput, setFloatInput] = useState(25000);
   const [showCloseBox, setShowCloseBox] = useState(false);
   const [denoms, setDenoms] = useState<CashDenominationCount>(EMPTY_DENOMS);
@@ -256,14 +264,83 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {!isOnline && (
-        <div className="rounded-xl bg-amber-500/15 border border-amber-500/35 px-4 py-3 text-xs font-medium text-amber-500 flex items-center gap-2">
-          <WifiOff className="w-4 h-4 shrink-0" />
-          <span>
-            Mode hors-ligne : la consultation du grand livre reste disponible, mais toute opération de caisse est bloquée pour garantir l’intégrité financière.
-          </span>
+      {/* Sub-navigation bar: Active Session vs Past Closures Archive */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          role="tablist"
+          aria-label="Mode caisse espèces"
+          className="inline-flex flex-wrap items-center gap-1 rounded-xl bg-white dark:bg-[#131A26] erp-surface p-1"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={cashSubTab === 'ACTIVE'}
+            onClick={() => setCashSubTab('ACTIVE')}
+            className={`relative min-h-[40px] px-4 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-2 cursor-pointer whitespace-nowrap ${
+              cashSubTab === 'ACTIVE'
+                ? 'text-slate-950'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            {cashSubTab === 'ACTIVE' && (
+              <motion.span
+                layoutId="cash-subtab-pill"
+                transition={SPRING_SNAPPY}
+                className="absolute inset-0 rounded-lg bg-cyan-500 shadow-[0_6px_16px_-4px_rgba(6,182,212,0.5)]"
+              />
+            )}
+            <Banknote className="relative z-10 w-4 h-4 shrink-0" />
+            <span className="relative z-10">Caisse active & Grand livre</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={cashSubTab === 'HISTORY'}
+            onClick={() => setCashSubTab('HISTORY')}
+            className={`relative min-h-[40px] px-4 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-2 cursor-pointer whitespace-nowrap ${
+              cashSubTab === 'HISTORY'
+                ? 'text-slate-950'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            {cashSubTab === 'HISTORY' && (
+              <motion.span
+                layoutId="cash-subtab-pill"
+                transition={SPRING_SNAPPY}
+                className="absolute inset-0 rounded-lg bg-cyan-500 shadow-[0_6px_16px_-4px_rgba(6,182,212,0.5)]"
+              />
+            )}
+            <History className="relative z-10 w-4 h-4 shrink-0" />
+            <span className="relative z-10">
+              Historique & Clôtures passées ({archivedCount})
+            </span>
+          </button>
         </div>
-      )}
+
+        <div className="text-xs text-slate-500 dark:text-slate-400 inline-flex items-center gap-1.5">
+          <CalendarRange className="w-3.5 h-3.5 text-cyan-500 shrink-0" />
+          <span>Audit journalier par date & récapitulatif gérant FCFA</span>
+        </div>
+      </div>
+
+      {cashSubTab === 'HISTORY' ? (
+        <CashClosuresHistoryPanel
+          workspace={workspace}
+          sessionCtx={sessionCtx}
+          actorRole={actorRole}
+          onOpenReceipt={onOpenReceipt}
+        />
+      ) : (
+        <div className="space-y-6">
+          {!isOnline && (
+            <div className="rounded-xl bg-amber-500/15 border border-amber-500/35 px-4 py-3 text-xs font-medium text-amber-500 flex items-center gap-2">
+              <WifiOff className="w-4 h-4 shrink-0" />
+              <span>
+                Mode hors-ligne : la consultation du grand livre reste disponible, mais toute opération de caisse est bloquée pour garantir l’intégrité financière.
+              </span>
+            </div>
+          )}
 
       <AnimatePresence>
         {feedback && (
@@ -822,10 +899,19 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({
           </form>
 
           <div className="pt-4 border-t border-slate-100 dark:border-white/[0.06] space-y-2.5">
-            <h4 className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-              Historique des clôtures Z ({workspace.cashSessions.filter((s) => s.status === 'CLOTUREE').length})
-            </h4>
-            {workspace.cashSessions.filter((s) => s.status === 'CLOTUREE').length === 0 ? (
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                Historique des clôtures Z ({archivedCount})
+              </h4>
+              <button
+                type="button"
+                onClick={() => setCashSubTab('HISTORY')}
+                className="text-[11px] font-semibold text-cyan-600 dark:text-cyan-400 hover:underline cursor-pointer whitespace-nowrap"
+              >
+                Tout voir & exporter →
+              </button>
+            </div>
+            {archivedCount === 0 ? (
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 Aucune clôture Z archivée sur cette station.
               </p>
@@ -975,6 +1061,8 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({
           </div>
         )}
       </section>
+        </div>
+      )}
     </div>
   );
 };

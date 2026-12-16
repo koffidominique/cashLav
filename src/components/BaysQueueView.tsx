@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Banknote, CheckCircle2, Play, Plus, Printer, Wrench } from 'lucide-react';
+import { Banknote, CheckCircle2, MessageSquare, Play, Plus, Printer, Send, Wrench } from 'lucide-react';
 import { useOnlineStatus } from '../hooks/useOnlineStatus.ts';
 import { buildWashReceiptData, type ReceiptDocumentData } from '../lib/receiptExport.ts';
 import {
@@ -31,6 +31,7 @@ interface BaysQueueViewProps {
   onToggleBayMaintenance: (bayId: string, status: BayStatus) => Promise<void>;
   onOpenCheckout: (ticket: WashTicket) => void;
   onOpenReceipt: (receipt: ReceiptDocumentData) => void;
+  onSendSms: (ticketId: string) => Promise<void>;
 }
 
 function formatTimer(iso?: string, nowMs = Date.now()): string {
@@ -47,10 +48,12 @@ export const BaysQueueView: React.FC<BaysQueueViewProps> = ({
   onToggleBayMaintenance,
   onOpenCheckout,
   onOpenReceipt,
+  onSendSms,
 }) => {
   const isOnline = useOnlineStatus();
   const [nowMs, setNowMs] = useState(Date.now());
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [smsBusyId, setSmsBusyId] = useState<string | null>(null);
   const [assignBayMap, setAssignBayMap] = useState<Record<string, string>>({});
 
   useEffect(() => {
@@ -62,6 +65,16 @@ export const BaysQueueView: React.FC<BaysQueueViewProps> = ({
   const waitingTickets = workspace.tickets.filter((t) => t.status === 'EN_ATTENTE');
   const readyTickets = workspace.tickets.filter((t) => t.status === 'PRET_A_ENCAISSER');
   const activeStation = workspace.stations.find((s) => s.id === workspace.activeStationId);
+
+  const handleManualSms = async (ticketId: string) => {
+    if (!isOnline) return;
+    setSmsBusyId(ticketId);
+    try {
+      await onSendSms(ticketId);
+    } finally {
+      setSmsBusyId(null);
+    }
+  };
 
   const handleTransition = async (
     ticketId: string,
@@ -368,66 +381,114 @@ export const BaysQueueView: React.FC<BaysQueueViewProps> = ({
             </div>
           ) : (
             <div className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-              {readyTickets.map((t) => (
-                <div
-                  key={t.id}
-                  className="py-3.5 flex items-center justify-between gap-3"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-sm font-bold text-slate-900 dark:text-white">
-                        {t.licensePlate}
-                      </span>
-                      <span className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                        {t.vehicleModel}
-                      </span>
+              {readyTickets.map((t) => {
+                const latestSms = workspace.smsLogs.find((m) => m.ticketId === t.id);
+                return (
+                  <div
+                    key={t.id}
+                    className="py-3.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-sm font-bold text-slate-900 dark:text-white">
+                          {t.licensePlate}
+                        </span>
+                        <span className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                          {t.vehicleModel}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                        {t.ticketNumber} · {t.packageName} · {t.clientName}
+                      </div>
+                      <div className="mt-0.5 text-[11px] flex items-center gap-1.5">
+                        <MessageSquare
+                          className={`w-3 h-3 shrink-0 ${
+                            latestSms?.status === 'DELIVERED'
+                              ? 'text-emerald-500'
+                              : latestSms?.status === 'FAILED'
+                                ? 'text-rose-500'
+                                : 'text-slate-400'
+                          }`}
+                        />
+                        {latestSms ? (
+                          <span
+                            className={
+                              latestSms.status === 'DELIVERED'
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-rose-500'
+                            }
+                          >
+                            {latestSms.status === 'DELIVERED'
+                              ? `SMS livré (${latestSms.carrierLabel})`
+                              : `Échec SMS (${latestSms.deliveryReceiptCode})`}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">
+                            SMS non envoyé ({t.clientPhone})
+                          </span>
+                        )}
+                      </div>
                     </div>
-                    <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                      {t.ticketNumber} · {t.packageName} · {t.clientName}
-                    </div>
-                  </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="font-mono text-sm font-bold tabular-nums text-slate-900 dark:text-white mr-1">
-                      {formatFCFA(t.totalFCFA)}
-                    </span>
-                    <motion.button
-                      whileHover={{ scale: 1.05 }}
-                      whileTap={BUTTON_TAP}
-                      type="button"
-                      onClick={() => onOpenReceipt(buildWashReceiptData(t, workspace))}
-                      title="Imprimer / Exporter ticket client"
-                      aria-label="Imprimer ticket client"
-                      className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl erp-surface-sub text-slate-500 hover:text-cyan-500 cursor-pointer"
-                    >
-                      <Printer className="w-4 h-4" />
-                    </motion.button>
-                    <motion.button
-                      whileHover={BUTTON_HOVER}
-                      whileTap={BUTTON_TAP}
-                      type="button"
-                      disabled={queuedTicketIds?.has(t.id)}
-                      onClick={() => onOpenCheckout(t)}
-                      className={`min-h-[44px] px-4 rounded-xl disabled:opacity-60 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
-                        queuedTicketIds?.has(t.id)
-                          ? 'bg-amber-500/20 border border-amber-500/40 text-amber-600 dark:text-amber-300'
-                          : !isOnline
-                            ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
-                            : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 erp-cta-emerald'
-                      }`}
-                    >
-                      <Banknote className="w-4 h-4" />
-                      <span>
-                        {queuedTicketIds?.has(t.id)
-                          ? 'En file sync'
-                          : !isOnline
-                            ? 'Encaisser (File)'
-                            : 'Encaisser'}
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="font-mono text-sm font-bold tabular-nums text-slate-900 dark:text-white mr-1">
+                        {formatFCFA(t.totalFCFA)}
                       </span>
-                    </motion.button>
+                      <motion.button
+                        whileHover={{ scale: 1.05 }}
+                        whileTap={BUTTON_TAP}
+                        type="button"
+                        disabled={!isOnline || smsBusyId === t.id}
+                        onClick={() => handleManualSms(t.id)}
+                        title={
+                          latestSms
+                            ? 'Renvoyer le SMS « Véhicule prêt »'
+                            : 'Envoyer un SMS « Véhicule prêt »'
+                        }
+                        aria-label="Envoyer SMS client"
+                        className="min-h-[44px] px-2.5 flex items-center justify-center gap-1 rounded-xl erp-surface-sub text-xs font-medium text-cyan-600 dark:text-cyan-400 hover:bg-cyan-500/10 disabled:opacity-45 cursor-pointer"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        <span>{smsBusyId === t.id ? '...' : 'SMS'}</span>
+                      </motion.button>
+                      <motion.button
+                        whileHover={{ scale: 1.05 }}
+                        whileTap={BUTTON_TAP}
+                        type="button"
+                        onClick={() => onOpenReceipt(buildWashReceiptData(t, workspace))}
+                        title="Imprimer / Exporter ticket client"
+                        aria-label="Imprimer ticket client"
+                        className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl erp-surface-sub text-slate-500 hover:text-cyan-500 cursor-pointer"
+                      >
+                        <Printer className="w-4 h-4" />
+                      </motion.button>
+                      <motion.button
+                        whileHover={BUTTON_HOVER}
+                        whileTap={BUTTON_TAP}
+                        type="button"
+                        disabled={queuedTicketIds?.has(t.id)}
+                        onClick={() => onOpenCheckout(t)}
+                        className={`min-h-[44px] px-4 rounded-xl disabled:opacity-60 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+                          queuedTicketIds?.has(t.id)
+                            ? 'bg-amber-500/20 border border-amber-500/40 text-amber-600 dark:text-amber-300'
+                            : !isOnline
+                              ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                              : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 erp-cta-emerald'
+                        }`}
+                      >
+                        <Banknote className="w-4 h-4" />
+                        <span>
+                          {queuedTicketIds?.has(t.id)
+                            ? 'En file sync'
+                            : !isOnline
+                              ? 'Encaisser (File)'
+                              : 'Encaisser'}
+                        </span>
+                      </motion.button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>

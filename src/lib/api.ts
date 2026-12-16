@@ -1,16 +1,24 @@
 import type {
   AnalyticsOverview,
+  AttendanceState,
   BayStatus,
+  CashClosuresHistoryResponse,
   CashDenominationCount,
   ExpenseCategory,
+  LeaveType,
   PlanCode,
   PlanEntitlements,
+  ShiftType,
+  SmsGatewayProvider,
+  SmsMessageLog,
   SuperAdminOverview,
   TenantStatus,
   TicketStatus,
   UserRole,
   VehicleCategory,
+  WasherRotationGroup,
   WasherStatus,
+  WasherTeamRole,
   WorkspaceSnapshot,
 } from '../types/erp.ts';
 
@@ -162,14 +170,14 @@ export async function updateOrderStatus(
   ctx: SessionContext,
   ticketId: string,
   payload: { status: TicketStatus; bayId?: string; washerId?: string; cancelReason?: string }
-): Promise<WorkspaceSnapshot> {
-  const res = await request<{ workspace: WorkspaceSnapshot }>(
+): Promise<{ workspace: WorkspaceSnapshot; smsLog?: SmsMessageLog | null }> {
+  const res = await request<{ workspace: WorkspaceSnapshot; smsLog?: SmsMessageLog | null }>(
     `/api/v1/orders/${ticketId}/status`,
     ctx,
     { method: 'PATCH', body: payload, requireOnline: true }
   );
   setCachedWorkspace(res.workspace);
-  return res.workspace;
+  return res;
 }
 
 export async function recordCashPayment(
@@ -275,6 +283,28 @@ export async function closeCashRegister(
   return res.workspace;
 }
 
+export async function fetchCashClosuresHistory(
+  ctx: SessionContext,
+  params: {
+    stationId: string | 'ALL';
+    dateFrom?: string;
+    dateTo?: string;
+    status?: 'ALL' | 'CLOTUREE' | 'OUVERTE';
+    onlyVariance?: boolean;
+  }
+): Promise<CashClosuresHistoryResponse> {
+  const sp = new URLSearchParams();
+  sp.set('stationId', params.stationId);
+  if (params.dateFrom) sp.set('dateFrom', params.dateFrom);
+  if (params.dateTo) sp.set('dateTo', params.dateTo);
+  if (params.status) sp.set('status', params.status);
+  if (params.onlyVariance) sp.set('onlyVariance', 'true');
+  return request<CashClosuresHistoryResponse>(
+    `/api/v1/cash/closures-history?${sp.toString()}`,
+    ctx
+  );
+}
+
 export async function updateBayStatus(
   ctx: SessionContext,
   bayId: string,
@@ -291,7 +321,13 @@ export async function updateBayStatus(
 
 export async function createWasher(
   ctx: SessionContext,
-  payload: { fullName: string; phone: string; specialty: string }
+  payload: {
+    fullName: string;
+    phone: string;
+    specialty: string;
+    teamRole?: WasherTeamRole;
+    rotationGroup?: WasherRotationGroup;
+  }
 ): Promise<WorkspaceSnapshot> {
   const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/washers', ctx, {
     method: 'POST',
@@ -316,6 +352,125 @@ export async function updateWasherStatus(
   return res.workspace;
 }
 
+export async function updateWasherRole(
+  ctx: SessionContext,
+  washerId: string,
+  payload: { teamRole?: WasherTeamRole; rotationGroup?: WasherRotationGroup }
+): Promise<WorkspaceSnapshot> {
+  const res = await request<{ workspace: WorkspaceSnapshot }>(
+    `/api/v1/washers/${washerId}/role`,
+    ctx,
+    { method: 'PATCH', body: payload, requireOnline: true }
+  );
+  setCachedWorkspace(res.workspace);
+  return res.workspace;
+}
+
+export async function updateSmsGatewayConfig(
+  ctx: SessionContext,
+  payload: {
+    enabled?: boolean;
+    provider?: SmsGatewayProvider;
+    senderId?: string;
+    templateText?: string;
+    costPerSmsFCFA?: number;
+    simulateFailureRatePercent?: number;
+  }
+): Promise<WorkspaceSnapshot> {
+  const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/sms/config', ctx, {
+    method: 'PUT',
+    body: payload,
+    requireOnline: true,
+  });
+  setCachedWorkspace(res.workspace);
+  return res.workspace;
+}
+
+export async function sendSmsNotification(
+  ctx: SessionContext,
+  payload: {
+    ticketId?: string;
+    recipientPhone?: string;
+    clientName?: string;
+    customMessage?: string;
+    triggerType?: 'MANUAL_RESEND' | 'GATEWAY_TEST';
+  }
+): Promise<{ workspace: WorkspaceSnapshot; smsLog: SmsMessageLog }> {
+  const res = await request<{ workspace: WorkspaceSnapshot; smsLog: SmsMessageLog }>(
+    '/api/v1/sms/send',
+    ctx,
+    { method: 'POST', body: payload, requireOnline: true }
+  );
+  setCachedWorkspace(res.workspace);
+  return res;
+}
+
+export async function upsertWeeklyShift(
+  ctx: SessionContext,
+  payload: {
+    washerId: string;
+    dateISO: string;
+    shiftType: ShiftType;
+    attendance?: AttendanceState;
+    checkInTime?: string;
+    note?: string;
+  }
+): Promise<WorkspaceSnapshot> {
+  const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/planning/shifts', ctx, {
+    method: 'PUT',
+    body: payload,
+    requireOnline: true,
+  });
+  setCachedWorkspace(res.workspace);
+  return res.workspace;
+}
+
+export async function generateWeeklyRotation(
+  ctx: SessionContext,
+  payload: { weekStartISO: string; mode: 'MATIN_SOIR_ALTERNE' | 'EQUIPE_CONTINU' }
+): Promise<WorkspaceSnapshot> {
+  const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/planning/rotate', ctx, {
+    method: 'POST',
+    body: payload,
+    requireOnline: true,
+  });
+  setCachedWorkspace(res.workspace);
+  return res.workspace;
+}
+
+export async function createStaffLeave(
+  ctx: SessionContext,
+  payload: {
+    washerId: string;
+    leaveType: LeaveType;
+    startDateISO: string;
+    endDateISO: string;
+    reason: string;
+  }
+): Promise<WorkspaceSnapshot> {
+  const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/planning/leaves', ctx, {
+    method: 'POST',
+    body: payload,
+    requireOnline: true,
+  });
+  setCachedWorkspace(res.workspace);
+  return res.workspace;
+}
+
+export async function reviewStaffLeave(
+  ctx: SessionContext,
+  leaveId: string,
+  status: 'APPROUVE' | 'REFUSE'
+): Promise<WorkspaceSnapshot> {
+  const res = await request<{ workspace: WorkspaceSnapshot }>(
+    `/api/v1/planning/leaves/${leaveId}`,
+    ctx,
+    { method: 'PATCH', body: { status }, requireOnline: true }
+  );
+  setCachedWorkspace(res.workspace);
+  return res.workspace;
+}
+
 export async function restockInventoryItem(
   ctx: SessionContext,
   itemId: string,
@@ -326,6 +481,34 @@ export async function restockInventoryItem(
     `/api/v1/inventory/${itemId}/restock`,
     ctx,
     { method: 'POST', body: payload, idempotencyKey, requireOnline: true }
+  );
+  setCachedWorkspace(res.workspace);
+  return res.workspace;
+}
+
+export async function consumeInventoryItem(
+  ctx: SessionContext,
+  itemId: string,
+  payload: { quantityUsed: number; reason?: string }
+): Promise<WorkspaceSnapshot> {
+  const res = await request<{ workspace: WorkspaceSnapshot }>(
+    `/api/v1/inventory/${itemId}/consume`,
+    ctx,
+    { method: 'POST', body: payload, requireOnline: true }
+  );
+  setCachedWorkspace(res.workspace);
+  return res.workspace;
+}
+
+export async function updateInventoryThreshold(
+  ctx: SessionContext,
+  itemId: string,
+  payload: { minThreshold: number }
+): Promise<WorkspaceSnapshot> {
+  const res = await request<{ workspace: WorkspaceSnapshot }>(
+    `/api/v1/inventory/${itemId}/threshold`,
+    ctx,
+    { method: 'PATCH', body: payload, requireOnline: true }
   );
   setCachedWorkspace(res.workspace);
   return res.workspace;

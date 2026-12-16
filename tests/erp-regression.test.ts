@@ -4,6 +4,7 @@ import { computeAnalyticsOverview } from '../src/server/analytics.ts';
 import {
   assertTenantActive,
   canTransitionTicket,
+  computeCashClosuresHistory,
   createInitialState,
   getTenantAndPlan,
   recalculateSessionFromLedger,
@@ -130,7 +131,10 @@ import {
   listOfflineCashQueue,
   removeOfflineQueueItem,
 } from '../src/lib/offlineCashQueue.ts';
-import type { WashTicket } from '../src/types/erp.ts';
+import { evaluateInventoryItem } from '../src/hooks/useStockAlerts.ts';
+import { buildPrimordialPowerUps } from '../src/components/VerticalPowerUpDock.tsx';
+import { buildClosuresCSVContent } from '../src/lib/receiptExport.ts';
+import type { InventoryItem, WashTicket, WorkspaceSnapshot } from '../src/types/erp.ts';
 
 test('Pilier 5: Entitlements SaaS centralisés et suspension de tenant', () => {
   const state = createInitialState();
@@ -231,3 +235,182 @@ test('PWA Offline Queue: Mise en file idempotente et blocage des doublons par ti
 
   await removeOfflineQueueItem('offline-key-test-1');
 });
+
+test('Alertes Stocks: Détection CRITIQUE et URGENT pour shampoing auto et microfibres', () => {
+  const shampooNominal: InventoryItem = {
+    id: 'inv-shampoo-test',
+    tenantId: 'tenant-lagunes',
+    stationId: 'st-cocody',
+    name: 'Shampoing Auto Mousse Active',
+    sku: 'SHAMPOO',
+    unit: 'L',
+    quantityMilli: 12000,
+    minThresholdMilli: 5000,
+    unitCostFCFA: 1800,
+    updatedAt: '2026-12-16T08:00:00.000Z',
+  };
+  const evalNominal = evaluateInventoryItem(shampooNominal);
+  assert.equal(evalNominal.isCritical, false);
+  assert.equal(evalNominal.severity, 'NOMINAL');
+  assert.equal(evalNominal.isPriorityProduct, true);
+
+  const shampooCritique = evaluateInventoryItem({ ...shampooNominal, quantityMilli: 4800 });
+  assert.equal(shampooCritique.isCritical, true);
+  assert.equal(shampooCritique.isUrgent, false);
+  assert.equal(shampooCritique.severity, 'CRITIQUE');
+
+  const shampooUrgent = evaluateInventoryItem({ ...shampooNominal, quantityMilli: 3000 });
+  assert.equal(shampooUrgent.isCritical, true);
+  assert.equal(shampooUrgent.isUrgent, true);
+  assert.equal(shampooUrgent.severity, 'URGENT');
+
+  const microItem: InventoryItem = {
+    id: 'inv-micro-test',
+    tenantId: 'tenant-lagunes',
+    stationId: 'st-cocody',
+    name: 'Chiffons Microfibres Pro',
+    sku: 'MICRO',
+    unit: 'u',
+    quantityMilli: 12000,
+    minThresholdMilli: 12000,
+    unitCostFCFA: 900,
+    updatedAt: '2026-12-16T08:00:00.000Z',
+  };
+  const microAtThreshold = evaluateInventoryItem(microItem);
+  assert.equal(microAtThreshold.isCritical, true);
+  assert.equal(microAtThreshold.isPriorityProduct, true);
+  assert.equal(microAtThreshold.severity, 'CRITIQUE');
+
+  const microZero = evaluateInventoryItem({ ...microItem, quantityMilli: 0 });
+  assert.equal(microZero.isUrgent, true);
+  assert.equal(microZero.severity, 'URGENT');
+  assert.equal(microZero.shortageMilli, 12000);
+});
+
+test('Power-Up Vertical: Les 6 services primordiaux déclenchent les actions réelles de la station', () => {
+  const state = createInitialState();
+  const tenant = state.tenants.find((t) => t.id === 'tenant-lagunes')!;
+  const plan = state.plans.find((p) => p.code === tenant.planCode)!;
+  const stationId = 'st-cocody';
+  const ws: WorkspaceSnapshot = {
+    tenant,
+    plan,
+    stations: state.stations.filter((s) => s.tenantId === tenant.id),
+    activeStationId: stationId,
+    bays: state.bays.filter((b) => b.stationId === stationId),
+    packages: state.packages,
+    options: state.options,
+    washers: state.washers.filter((w) => w.stationId === stationId),
+    tickets: state.tickets.filter((t) => t.stationId === stationId),
+    cashSessions: state.cashSessions.filter((c) => c.stationId === stationId),
+    cashLedger: state.cashLedger.filter((l) => l.stationId === stationId),
+    inventory: state.inventory.filter((i) => i.stationId === stationId),
+    customers: state.customers.filter((c) => c.tenantId === tenant.id),
+  };
+
+  let quickPkg: string | undefined;
+  let navTarget: string | undefined;
+  let checkedOutId: string | undefined;
+  let receiptRef: string | undefined;
+
+  const items = buildPrimordialPowerUps({
+    workspace: ws,
+    activeTab: 'dashboard',
+    criticalStockCount: 1,
+    isOnline: true,
+    onQuickTicket: (pkg) => {
+      quickPkg = pkg;
+    },
+    onOpenCheckout: (t) => {
+      checkedOutId = t.id;
+    },
+    onOpenReceipt: (doc) => {
+      receiptRef = doc.reference;
+    },
+    onNavigate: (tab) => {
+      navTarget = tab;
+    },
+  });
+
+  assert.equal(items.length, 6);
+  assert.deepEqual(
+    items.map((i) => i.id),
+    ['express', 'bays', 'cash', 'washers', 'inventory', 'receipt']
+  );
+
+  items[0].onTrigger();
+  assert.equal(quickPkg, 'pkg-express');
+
+  items[4].onTrigger();
+  assert.equal(navTarget, 'inventory');
+  assert.equal(items[4].badgeCount, 1);
+
+  navTarget = undefined;
+  items[2].onTrigger();
+  assert.ok(Boolean(checkedOutId) || String(navTarget) === 'cash');
+
+  navTarget = undefined;
+  items[5].onTrigger();
+  assert.ok(Boolean(receiptRef) || String(navTarget) === 'cash');
+});
+
+test('Clôtures passées: Filtrage par date, écart caisse, réconciliation grand livre et export CSV gérant', () => {
+  const state = createInitialState();
+
+  const allClosed = computeCashClosuresHistory(state, {
+    tenantId: 'tenant-lagunes',
+    stationScope: 'ALL',
+    statusFilter: 'CLOTUREE',
+  });
+  assert.ok(allClosed.items.length >= 9, 'Au moins 9 clôtures Z archivées doivent exister pour Lagunes');
+  assert.equal(allClosed.totals.closedCount, allClosed.items.length);
+
+  // Vérification réconciliation stricte des totaux
+  const sumCashIn = allClosed.items.reduce((sum, item) => sum + item.session.totalCashInFCFA, 0);
+  const sumVariance = allClosed.items.reduce((sum, item) => sum + (item.session.varianceFCFA ?? 0), 0);
+  assert.equal(allClosed.totals.totalCashInFCFA, sumCashIn);
+  assert.equal(allClosed.totals.varianceFCFA, sumVariance);
+
+  // Filtrage par plage de dates (J-3 à J-1 uniquement)
+  const d3 = new Date();
+  d3.setDate(d3.getDate() - 3);
+  const d1 = new Date();
+  d1.setDate(d1.getDate() - 1);
+  const dateFrom = d3.toISOString().slice(0, 10);
+  const dateTo = d1.toISOString().slice(0, 10);
+
+  const rangeFiltered = computeCashClosuresHistory(state, {
+    tenantId: 'tenant-lagunes',
+    stationScope: 'st-cocody',
+    dateFrom,
+    dateTo,
+    statusFilter: 'CLOTUREE',
+  });
+  assert.equal(rangeFiltered.items.length, 3);
+  for (const item of rangeFiltered.items) {
+    assert.equal(item.session.stationId, 'st-cocody');
+    const refDay = (item.session.closedAt ?? item.session.openedAt).slice(0, 10);
+    assert.ok(refDay >= dateFrom && refDay <= dateTo);
+  }
+
+  // Filtrage des écarts uniquement
+  const varianceOnly = computeCashClosuresHistory(state, {
+    tenantId: 'tenant-lagunes',
+    stationScope: 'ALL',
+    statusFilter: 'CLOTUREE',
+    onlyVariance: true,
+  });
+  assert.ok(varianceOnly.items.length >= 1);
+  assert.equal(
+    varianceOnly.items.every((item) => (item.session.varianceFCFA ?? 0) !== 0),
+    true
+  );
+
+  // Export CSV gérant avec BOM UTF-8, séparateur ';' et ligne TOTAL PERIODE
+  const csv = buildClosuresCSVContent(allClosed);
+  assert.equal(csv.startsWith('\uFEFF'), true);
+  assert.equal(csv.includes(';'), true);
+  assert.equal(csv.includes('TOTAL PERIODE'), true);
+  assert.equal(csv.includes(String(allClosed.totals.totalCashInFCFA)), true);
+});
+

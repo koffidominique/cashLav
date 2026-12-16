@@ -108,6 +108,9 @@ export interface ExtraOption {
   priceFCFA: number;
 }
 
+export type WasherTeamRole = 'LAVEUR' | 'CHEF_EQUIPE';
+export type WasherRotationGroup = 'EQUIPE_A' | 'EQUIPE_B' | 'POLYVALENT';
+
 export interface Washer {
   id: string;
   tenantId: string;
@@ -116,6 +119,98 @@ export interface Washer {
   phone: string;
   specialty: string;
   status: WasherStatus;
+  teamRole?: WasherTeamRole;
+  rotationGroup?: WasherRotationGroup;
+}
+
+export type SmsGatewayProvider =
+  | 'ORANGE_CI_SMS'
+  | 'MTN_CI_SMS'
+  | 'MOOV_CI_SMS'
+  | 'LAFRICAINEMOBILE_CI';
+
+export interface SmsGatewayConfig {
+  tenantId: string;
+  enabled: boolean;
+  provider: SmsGatewayProvider;
+  senderId: string;
+  templateText: string;
+  costPerSmsFCFA: number;
+  simulateFailureRatePercent: number;
+  updatedAt: string;
+}
+
+export interface SmsMessageLog {
+  id: string;
+  tenantId: string;
+  stationId: string;
+  ticketId?: string;
+  ticketNumber?: string;
+  licensePlate?: string;
+  clientName: string;
+  recipientPhone: string;
+  carrierLabel: string;
+  provider: SmsGatewayProvider;
+  senderId: string;
+  messageBody: string;
+  triggerType: 'AUTO_VEHICLE_READY' | 'MANUAL_RESEND' | 'GATEWAY_TEST';
+  status: 'DELIVERED' | 'FAILED';
+  gatewayMessageId: string;
+  deliveryReceiptCode: string;
+  latencyMs: number;
+  costFCFA: number;
+  errorReason?: string;
+  triggeredBy: string;
+  createdAt: string;
+}
+
+export type ShiftType =
+  | 'MATIN'
+  | 'APRES_MIDI'
+  | 'JOURNEE'
+  | 'REPOS_HEBDO'
+  | 'CONGE_ANNUEL'
+  | 'ABSENCE_JUSTIFIEE'
+  | 'ABSENCE_INJUSTIFIEE';
+
+export type AttendanceState = 'PLANIFIE' | 'PRESENT' | 'EN_RETARD' | 'ABSENT' | 'CONGE';
+
+export interface WeeklyShiftAssignment {
+  id: string;
+  tenantId: string;
+  stationId: string;
+  weekStartISO: string;
+  dayIndex: number; // 0 = Lundi .. 6 = Dimanche
+  dateISO: string;
+  washerId: string;
+  shiftType: ShiftType;
+  attendance: AttendanceState;
+  startTime: string;
+  endTime: string;
+  checkInTime?: string;
+  note?: string;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+export type LeaveType =
+  | 'CONGE_ANNUEL'
+  | 'PERMISSION_EXCEPTIONNELLE'
+  | 'MALADIE'
+  | 'REPOS_COMPENSATEUR';
+
+export interface StaffLeaveRequest {
+  id: string;
+  tenantId: string;
+  stationId: string;
+  washerId: string;
+  leaveType: LeaveType;
+  startDateISO: string;
+  endDateISO: string;
+  reason: string;
+  status: 'EN_ATTENTE' | 'APPROUVE' | 'REFUSE';
+  reviewedBy?: string;
+  createdAt: string;
 }
 
 export interface WashTicket {
@@ -200,6 +295,34 @@ export interface CashSession {
   openedBy: string;
   closedBy?: string;
   status: 'OUVERTE' | 'CLOTUREE';
+}
+
+export interface CashClosureHistoryItem {
+  session: CashSession;
+  stationName: string;
+  stationCode: string;
+  commune: string;
+  paidTicketsCount: number;
+  entriesCount: number;
+  entries: CashLedgerEntry[];
+}
+
+export interface CashClosuresHistoryResponse {
+  scope: 'station' | 'ALL';
+  dateFrom: string;
+  dateTo: string;
+  totals: {
+    sessionsCount: number;
+    closedCount: number;
+    openingFloatFCFA: number;
+    totalCashInFCFA: number;
+    totalCashOutFCFA: number;
+    totalRefundsFCFA: number;
+    expectedCashFCFA: number;
+    countedCashFCFA: number;
+    varianceFCFA: number;
+  };
+  items: CashClosureHistoryItem[];
 }
 
 export interface InventoryItem {
@@ -339,6 +462,10 @@ export interface ERPState {
   inventoryConsumptions: InventoryConsumption[];
   customers: CustomerLoyalty[];
   auditLogs: AuditLogEntry[];
+  smsConfigs: SmsGatewayConfig[];
+  smsLogs: SmsMessageLog[];
+  weeklyShifts: WeeklyShiftAssignment[];
+  leaveRequests: StaffLeaveRequest[];
   idempotencyCache: Record<string, { endpoint: string; createdAt: string; response: unknown }>;
 }
 
@@ -356,6 +483,10 @@ export interface WorkspaceSnapshot {
   cashLedger: CashLedgerEntry[];
   inventory: InventoryItem[];
   customers: CustomerLoyalty[];
+  smsConfig: SmsGatewayConfig;
+  smsLogs: SmsMessageLog[];
+  weeklyShifts: WeeklyShiftAssignment[];
+  leaveRequests: StaffLeaveRequest[];
 }
 
 export interface SuperAdminOverview {
@@ -395,6 +526,38 @@ export const EXPENSE_CATEGORY_LABELS: Record<ExpenseCategory, string> = {
   EAU_SODECI: 'Eau / SODECI',
   AVANCE_LAVEUR: 'Avance Laveur',
   DIVERS: 'Autres charges',
+};
+
+export const SMS_PROVIDER_LABELS: Record<SmsGatewayProvider, string> = {
+  ORANGE_CI_SMS: 'Orange SMS Pro CI (api.orange.ci)',
+  MTN_CI_SMS: 'MTN Business SMS CI (mtn.ci)',
+  MOOV_CI_SMS: 'Moov Africa CI Gateway (moov-africa.ci)',
+  LAFRICAINEMOBILE_CI: 'L’Africaine Mobile SMPP Abidjan',
+};
+
+export const SHIFT_TYPE_LABELS: Record<ShiftType, string> = {
+  MATIN: 'Matin (07h–14h30)',
+  APRES_MIDI: 'Après-midi (13h30–21h)',
+  JOURNEE: 'Journée (08h–18h)',
+  REPOS_HEBDO: 'Repos hebdo',
+  CONGE_ANNUEL: 'Congé annuel',
+  ABSENCE_JUSTIFIEE: 'Permission / Maladie',
+  ABSENCE_INJUSTIFIEE: 'Absence injustifiée',
+};
+
+export const ATTENDANCE_STATE_LABELS: Record<AttendanceState, string> = {
+  PLANIFIE: 'Planifié',
+  PRESENT: 'Présent',
+  EN_RETARD: 'En retard',
+  ABSENT: 'Absent',
+  CONGE: 'Congé / Repos',
+};
+
+export const LEAVE_TYPE_LABELS: Record<LeaveType, string> = {
+  CONGE_ANNUEL: 'Congé annuel',
+  PERMISSION_EXCEPTIONNELLE: 'Permission exceptionnelle',
+  MALADIE: 'Arrêt maladie',
+  REPOS_COMPENSATEUR: 'Repos compensateur',
 };
 
 export function formatFCFA(amount: number): string {

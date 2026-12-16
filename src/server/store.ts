@@ -1,10 +1,15 @@
 import fs from 'fs';
 import path from 'path';
 import type {
+  CashClosureHistoryItem,
+  CashClosuresHistoryResponse,
   CashLedgerEntry,
   CashSession,
   ERPState,
   PlanCode,
+  SmsGatewayConfig,
+  SmsMessageLog,
+  StaffLeaveRequest,
   Station,
   SubscriptionPlanConfig,
   TicketStatus,
@@ -13,7 +18,14 @@ import type {
   WashBay,
   Washer,
   WashTicket,
+  WeeklyShiftAssignment,
 } from '../types/erp.ts';
+import { addDaysISO, generateWeeklyRotationForStation, getMondayISO } from './planning.ts';
+import {
+  createDefaultSmsConfig,
+  renderVehicleReadySms,
+  simulateIvorianSmsDispatch,
+} from './smsGateway.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), '.data');
 const DATA_FILE = path.join(DATA_DIR, 'washflow-v2-state.json');
@@ -237,19 +249,40 @@ export function createInitialState(): ERPState {
   ];
 
   const washers: Washer[] = [
-    { id: 'w-coc-1', tenantId: 'tenant-lagunes', stationId: 'st-cocody', fullName: 'Kouassi Yao', phone: '+225 07 48 12 90 11', specialty: 'Détailing & Cire', status: 'EN_POSTE' },
-    { id: 'w-coc-2', tenantId: 'tenant-lagunes', stationId: 'st-cocody', fullName: 'Koné Ibrahim', phone: '+225 05 64 33 18 02', specialty: 'Haute Pression', status: 'EN_POSTE' },
-    { id: 'w-coc-3', tenantId: 'tenant-lagunes', stationId: 'st-cocody', fullName: 'Bamba Moussa', phone: '+225 01 42 77 54 19', specialty: 'Moteur & Châssis', status: 'DISPONIBLE' },
-    { id: 'w-mar-1', tenantId: 'tenant-lagunes', stationId: 'st-marcory', fullName: 'Traoré Seydou', phone: '+225 07 89 20 41 65', specialty: 'Détailing VIP', status: 'EN_POSTE' },
-    { id: 'w-mar-2', tenantId: 'tenant-lagunes', stationId: 'st-marcory', fullName: 'Coulibaly Aziz', phone: '+225 05 71 22 09 18', specialty: 'Lavage Complet', status: 'DISPONIBLE' },
-    { id: 'w-pla-1', tenantId: 'tenant-lagunes', stationId: 'st-plateau', fullName: 'N’Dri Éric', phone: '+225 07 32 45 90 12', specialty: 'Express Berline', status: 'DISPONIBLE' },
-    { id: 'w-yop-1', tenantId: 'tenant-lagunes', stationId: 'st-yopougon', fullName: 'Gnahoré Kevin', phone: '+225 05 19 66 80 34', specialty: 'Pick-Up & Transport', status: 'DISPONIBLE' },
-    { id: 'w-yop-2', tenantId: 'tenant-lagunes', stationId: 'st-yopougon', fullName: 'Touré Mamadou', phone: '+225 01 55 30 74 22', specialty: 'Express & Moto', status: 'DISPONIBLE' },
-    { id: 'w-kou-1', tenantId: 'tenant-lagunes', stationId: 'st-koumassi', fullName: 'Aka Martial', phone: '+225 07 14 88 63 01', specialty: 'Moteur & Châssis', status: 'DISPONIBLE' },
-    { id: 'w-bke-1', tenantId: 'tenant-bouake', stationId: 'st-bouake-1', fullName: 'Ouattara Lassina', phone: '+225 07 60 11 45 89', specialty: 'Polyvalent', status: 'DISPONIBLE' },
+    { id: 'w-coc-1', tenantId: 'tenant-lagunes', stationId: 'st-cocody', fullName: 'Kouassi Yao', phone: '+225 07 48 12 90 11', specialty: 'Détailing & Cire', status: 'EN_POSTE', teamRole: 'CHEF_EQUIPE', rotationGroup: 'EQUIPE_A' },
+    { id: 'w-coc-2', tenantId: 'tenant-lagunes', stationId: 'st-cocody', fullName: 'Koné Ibrahim', phone: '+225 05 64 33 18 02', specialty: 'Haute Pression', status: 'EN_POSTE', teamRole: 'LAVEUR', rotationGroup: 'EQUIPE_B' },
+    { id: 'w-coc-3', tenantId: 'tenant-lagunes', stationId: 'st-cocody', fullName: 'Bamba Moussa', phone: '+225 01 42 77 54 19', specialty: 'Moteur & Châssis', status: 'DISPONIBLE', teamRole: 'LAVEUR', rotationGroup: 'EQUIPE_A' },
+    { id: 'w-mar-1', tenantId: 'tenant-lagunes', stationId: 'st-marcory', fullName: 'Traoré Seydou', phone: '+225 07 89 20 41 65', specialty: 'Détailing VIP', status: 'EN_POSTE', teamRole: 'CHEF_EQUIPE', rotationGroup: 'EQUIPE_A' },
+    { id: 'w-mar-2', tenantId: 'tenant-lagunes', stationId: 'st-marcory', fullName: 'Coulibaly Aziz', phone: '+225 05 71 22 09 18', specialty: 'Lavage Complet', status: 'DISPONIBLE', teamRole: 'LAVEUR', rotationGroup: 'EQUIPE_B' },
+    { id: 'w-pla-1', tenantId: 'tenant-lagunes', stationId: 'st-plateau', fullName: 'N’Dri Éric', phone: '+225 07 32 45 90 12', specialty: 'Express Berline', status: 'DISPONIBLE', teamRole: 'CHEF_EQUIPE', rotationGroup: 'POLYVALENT' },
+    { id: 'w-yop-1', tenantId: 'tenant-lagunes', stationId: 'st-yopougon', fullName: 'Gnahoré Kevin', phone: '+225 05 19 66 80 34', specialty: 'Pick-Up & Transport', status: 'DISPONIBLE', teamRole: 'CHEF_EQUIPE', rotationGroup: 'EQUIPE_A' },
+    { id: 'w-yop-2', tenantId: 'tenant-lagunes', stationId: 'st-yopougon', fullName: 'Touré Mamadou', phone: '+225 01 55 30 74 22', specialty: 'Express & Moto', status: 'DISPONIBLE', teamRole: 'LAVEUR', rotationGroup: 'EQUIPE_B' },
+    { id: 'w-kou-1', tenantId: 'tenant-lagunes', stationId: 'st-koumassi', fullName: 'Aka Martial', phone: '+225 07 14 88 63 01', specialty: 'Moteur & Châssis', status: 'DISPONIBLE', teamRole: 'CHEF_EQUIPE', rotationGroup: 'POLYVALENT' },
+    { id: 'w-bke-1', tenantId: 'tenant-bouake', stationId: 'st-bouake-1', fullName: 'Ouattara Lassina', phone: '+225 07 60 11 45 89', specialty: 'Polyvalent', status: 'DISPONIBLE', teamRole: 'CHEF_EQUIPE', rotationGroup: 'POLYVALENT' },
   ];
 
-  // Build open sessions for the 5 stations of tenant-lagunes + bouake
+  // Build open sessions for today + archived closed daily sessions for past days
+  const archivedSpecs: Array<{
+    stationId: string;
+    tenantId: string;
+    days: number;
+    openedBy: string;
+    closedBy: string;
+    openingFloatFCFA: number;
+    varianceFCFA: number;
+  }> = [
+    { stationId: 'st-cocody', tenantId: 'tenant-lagunes', days: 5, openedBy: 'Caissier Cocody', closedBy: 'Gérant Cocody', openingFloatFCFA: 25000, varianceFCFA: 0 },
+    { stationId: 'st-cocody', tenantId: 'tenant-lagunes', days: 4, openedBy: 'Caissier Cocody', closedBy: 'Gérant Cocody', openingFloatFCFA: 25000, varianceFCFA: -500 },
+    { stationId: 'st-cocody', tenantId: 'tenant-lagunes', days: 3, openedBy: 'Caissier Cocody', closedBy: 'Manager Cocody', openingFloatFCFA: 25000, varianceFCFA: 0 },
+    { stationId: 'st-cocody', tenantId: 'tenant-lagunes', days: 2, openedBy: 'Caissier Cocody', closedBy: 'Gérant Cocody', openingFloatFCFA: 25000, varianceFCFA: 500 },
+    { stationId: 'st-cocody', tenantId: 'tenant-lagunes', days: 1, openedBy: 'Caissier Cocody', closedBy: 'Gérant Cocody', openingFloatFCFA: 25000, varianceFCFA: 0 },
+    { stationId: 'st-marcory', tenantId: 'tenant-lagunes', days: 2, openedBy: 'Caissier Marcory', closedBy: 'Manager Marcory', openingFloatFCFA: 25000, varianceFCFA: 0 },
+    { stationId: 'st-marcory', tenantId: 'tenant-lagunes', days: 1, openedBy: 'Caissier Marcory', closedBy: 'Manager Marcory', openingFloatFCFA: 25000, varianceFCFA: -500 },
+    { stationId: 'st-plateau', tenantId: 'tenant-lagunes', days: 1, openedBy: 'Caissier Plateau', closedBy: 'Manager Plateau', openingFloatFCFA: 20000, varianceFCFA: 0 },
+    { stationId: 'st-yopougon', tenantId: 'tenant-lagunes', days: 1, openedBy: 'Caissier Yopougon', closedBy: 'Manager Yopougon', openingFloatFCFA: 20000, varianceFCFA: 0 },
+    { stationId: 'st-bouake-1', tenantId: 'tenant-bouake', days: 1, openedBy: 'Caissier Bouaké', closedBy: 'Gérant Bouaké', openingFloatFCFA: 15000, varianceFCFA: 0 },
+  ];
+
   const cashSessionsRaw: CashSession[] = [
     { id: 'sess-coc-today', tenantId: 'tenant-lagunes', stationId: 'st-cocody', openedAt: daysAgoAtHour(0, 7, 30), openingFloatFCFA: 25000, totalCashInFCFA: 0, totalCashOutFCFA: 0, totalRefundsFCFA: 0, expectedCashFCFA: 25000, openedBy: 'Caissier Cocody', status: 'OUVERTE' },
     { id: 'sess-mar-today', tenantId: 'tenant-lagunes', stationId: 'st-marcory', openedAt: daysAgoAtHour(0, 7, 45), openingFloatFCFA: 25000, totalCashInFCFA: 0, totalCashOutFCFA: 0, totalRefundsFCFA: 0, expectedCashFCFA: 25000, openedBy: 'Caissier Marcory', status: 'OUVERTE' },
@@ -257,6 +290,21 @@ export function createInitialState(): ERPState {
     { id: 'sess-yop-today', tenantId: 'tenant-lagunes', stationId: 'st-yopougon', openedAt: daysAgoAtHour(0, 7, 15), openingFloatFCFA: 20000, totalCashInFCFA: 0, totalCashOutFCFA: 0, totalRefundsFCFA: 0, expectedCashFCFA: 20000, openedBy: 'Caissier Yopougon', status: 'OUVERTE' },
     { id: 'sess-kou-today', tenantId: 'tenant-lagunes', stationId: 'st-koumassi', openedAt: daysAgoAtHour(0, 8, 10), openingFloatFCFA: 15000, totalCashInFCFA: 0, totalCashOutFCFA: 0, totalRefundsFCFA: 0, expectedCashFCFA: 15000, openedBy: 'Caissier Koumassi', status: 'OUVERTE' },
     { id: 'sess-bke-today', tenantId: 'tenant-bouake', stationId: 'st-bouake-1', openedAt: daysAgoAtHour(0, 8, 0), openingFloatFCFA: 15000, totalCashInFCFA: 0, totalCashOutFCFA: 0, totalRefundsFCFA: 0, expectedCashFCFA: 15000, openedBy: 'Caissier Bouaké', status: 'OUVERTE' },
+    ...archivedSpecs.map((a) => ({
+      id: `sess-arch-${a.stationId}-${a.days}`,
+      tenantId: a.tenantId,
+      stationId: a.stationId,
+      openedAt: daysAgoAtHour(a.days, 7, 30),
+      closedAt: daysAgoAtHour(a.days, 20, 15),
+      openingFloatFCFA: a.openingFloatFCFA,
+      totalCashInFCFA: 0,
+      totalCashOutFCFA: 0,
+      totalRefundsFCFA: 0,
+      expectedCashFCFA: a.openingFloatFCFA,
+      openedBy: a.openedBy,
+      closedBy: a.closedBy,
+      status: 'CLOTUREE' as const,
+    })),
   ];
 
   const cashLedger: CashLedgerEntry[] = cashSessionsRaw.map((s) => ({
@@ -531,8 +579,78 @@ export function createInitialState(): ERPState {
     },
   ];
 
-  // Recalculate all cash sessions strictly from cashLedger
-  const cashSessions = cashSessionsRaw.map((s) => recalculateSessionFromLedger(s, cashLedger));
+  // Add realistic historical expenses on past closed days
+  cashLedger.push(
+    {
+      id: 'led-exp-coc-d3',
+      tenantId: 'tenant-lagunes',
+      stationId: 'st-cocody',
+      sessionId: 'sess-arch-st-cocody-3',
+      expenseCategory: 'EAU_SODECI',
+      entryType: 'EXPENSE_OUT',
+      direction: 'OUT',
+      amountFCFA: 4500,
+      cashReceivedFCFA: 0,
+      changeReturnedFCFA: 0,
+      reason: 'Appointment pression eau & filtre',
+      idempotencyKey: 'seed-exp-coc-d3',
+      operatorName: 'Manager Cocody',
+      createdAt: daysAgoAtHour(3, 17, 10),
+    },
+    {
+      id: 'led-exp-coc-d1',
+      tenantId: 'tenant-lagunes',
+      stationId: 'st-cocody',
+      sessionId: 'sess-arch-st-cocody-1',
+      expenseCategory: 'PRODUITS',
+      entryType: 'EXPENSE_OUT',
+      direction: 'OUT',
+      amountFCFA: 3500,
+      cashReceivedFCFA: 0,
+      changeReturnedFCFA: 0,
+      reason: 'Achat raclettes & gants microfibre',
+      idempotencyKey: 'seed-exp-coc-d1',
+      operatorName: 'Gérant Cocody',
+      createdAt: daysAgoAtHour(1, 18, 5),
+    }
+  );
+
+  // Recalculate all cash sessions strictly from cashLedger & attach realistic billetage for archived closures
+  const archivedVarianceById = new Map(
+    archivedSpecs.map((a) => [`sess-arch-${a.stationId}-${a.days}`, a.varianceFCFA])
+  );
+  const cashSessions = cashSessionsRaw.map((s) => {
+    const recalculated = recalculateSessionFromLedger(s, cashLedger);
+    if (recalculated.status !== 'CLOTUREE') {
+      return recalculated;
+    }
+    const variance = archivedVarianceById.get(recalculated.id) ?? 0;
+    const counted = Math.max(0, recalculated.expectedCashFCFA + variance);
+    let rem = counted;
+    const b10000 = Math.floor(rem / 10000);
+    rem %= 10000;
+    const b5000 = Math.floor(rem / 5000);
+    rem %= 5000;
+    const b2000 = Math.floor(rem / 2000);
+    rem %= 2000;
+    const b1000 = Math.floor(rem / 1000);
+    rem %= 1000;
+    const b500 = Math.floor(rem / 500);
+    rem %= 500;
+    return {
+      ...recalculated,
+      countedCashFCFA: counted,
+      varianceFCFA: counted - recalculated.expectedCashFCFA,
+      denominations: {
+        b10000,
+        b5000,
+        b2000,
+        b1000,
+        b500,
+        coins: rem,
+      },
+    };
+  });
 
   // Station-specific inventory
   const inventory: ERPState['inventory'] = [];
@@ -588,6 +706,143 @@ export function createInitialState(): ERPState {
     },
   ];
 
+  const smsConfigs: SmsGatewayConfig[] = [
+    createDefaultSmsConfig('tenant-lagunes'),
+    createDefaultSmsConfig('tenant-bouake'),
+  ];
+
+  const cocodyStation = stations.find((s) => s.id === 'st-cocody')!;
+  const marcoryStation = stations.find((s) => s.id === 'st-marcory')!;
+  const readyTicketCocody = activeTickets.find((t) => t.id === 't-coc-ready-1')!;
+  const histCocody = paidTickets.find((t) => t.stationId === 'st-cocody')!;
+  const histMarcory = paidTickets.find((t) => t.stationId === 'st-marcory')!;
+
+  const smsLogs: SmsMessageLog[] = [
+    simulateIvorianSmsDispatch({
+      config: smsConfigs[0],
+      tenantId: 'tenant-lagunes',
+      station: cocodyStation,
+      recipientPhone: readyTicketCocody.clientPhone,
+      clientName: readyTicketCocody.clientName,
+      messageBody: renderVehicleReadySms(smsConfigs[0].templateText, {
+        clientName: readyTicketCocody.clientName,
+        vehicleModel: readyTicketCocody.vehicleModel,
+        licensePlate: readyTicketCocody.licensePlate,
+        stationName: cocodyStation.name,
+        ticketNumber: readyTicketCocody.ticketNumber,
+        totalFCFA: readyTicketCocody.totalFCFA,
+      }),
+      triggerType: 'AUTO_VEHICLE_READY',
+      triggeredBy: 'Automate Fin de Lavage',
+      ticket: readyTicketCocody,
+      forceRandomRoll: 99,
+      createdAt: hoursAgo(0.8),
+    }),
+    simulateIvorianSmsDispatch({
+      config: smsConfigs[0],
+      tenantId: 'tenant-lagunes',
+      station: cocodyStation,
+      recipientPhone: '+225 05 22 90 11 40',
+      clientName: histCocody.clientName,
+      messageBody: renderVehicleReadySms(smsConfigs[0].templateText, {
+        clientName: histCocody.clientName,
+        vehicleModel: histCocody.vehicleModel,
+        licensePlate: histCocody.licensePlate,
+        stationName: cocodyStation.name,
+        ticketNumber: histCocody.ticketNumber,
+        totalFCFA: histCocody.totalFCFA,
+      }),
+      triggerType: 'AUTO_VEHICLE_READY',
+      triggeredBy: 'Automate Fin de Lavage',
+      ticket: histCocody,
+      forceRandomRoll: 99,
+      createdAt: daysAgoAtHour(1, 15, 32),
+    }),
+    simulateIvorianSmsDispatch({
+      config: { ...smsConfigs[0], provider: 'MTN_CI_SMS' },
+      tenantId: 'tenant-lagunes',
+      station: marcoryStation,
+      recipientPhone: '+225 01 44 88 19 05',
+      clientName: histMarcory.clientName,
+      messageBody: renderVehicleReadySms(smsConfigs[0].templateText, {
+        clientName: histMarcory.clientName,
+        vehicleModel: histMarcory.vehicleModel,
+        licensePlate: histMarcory.licensePlate,
+        stationName: marcoryStation.name,
+        ticketNumber: histMarcory.ticketNumber,
+        totalFCFA: histMarcory.totalFCFA,
+      }),
+      triggerType: 'AUTO_VEHICLE_READY',
+      triggeredBy: 'Automate Fin de Lavage',
+      ticket: histMarcory,
+      forceRandomRoll: 99,
+      createdAt: daysAgoAtHour(1, 16, 25),
+    }),
+  ];
+
+  const currentMonday = getMondayISO(new Date());
+  const nextMonday = addDaysISO(currentMonday, 7);
+
+  const leaveRequests: StaffLeaveRequest[] = [
+    {
+      id: 'lv-coc-1',
+      tenantId: 'tenant-lagunes',
+      stationId: 'st-cocody',
+      washerId: 'w-coc-3',
+      leaveType: 'PERMISSION_EXCEPTIONNELLE',
+      startDateISO: addDaysISO(currentMonday, 4),
+      endDateISO: addDaysISO(currentMonday, 4),
+      reason: 'Démarche administrative préfecture Abidjan',
+      status: 'APPROUVE',
+      reviewedBy: 'Gérant Cocody',
+      createdAt: daysAgoAtHour(3, 9, 15),
+    },
+    {
+      id: 'lv-coc-2',
+      tenantId: 'tenant-lagunes',
+      stationId: 'st-cocody',
+      washerId: 'w-coc-2',
+      leaveType: 'CONGE_ANNUEL',
+      startDateISO: addDaysISO(nextMonday, 1),
+      endDateISO: addDaysISO(nextMonday, 3),
+      reason: 'Repos familial fin d’année (3 jours)',
+      status: 'EN_ATTENTE',
+      createdAt: daysAgoAtHour(1, 14, 20),
+    },
+    {
+      id: 'lv-mar-1',
+      tenantId: 'tenant-lagunes',
+      stationId: 'st-marcory',
+      washerId: 'w-mar-2',
+      leaveType: 'REPOS_COMPENSATEUR',
+      startDateISO: addDaysISO(currentMonday, 5),
+      endDateISO: addDaysISO(currentMonday, 5),
+      reason: 'Récupération week-end prolongé',
+      status: 'APPROUVE',
+      reviewedBy: 'Manager Marcory',
+      createdAt: daysAgoAtHour(2, 11, 0),
+    },
+  ];
+
+  const weeklyShifts: WeeklyShiftAssignment[] = [];
+  for (const st of stations) {
+    const stWashers = washers.filter((w) => w.stationId === st.id);
+    const stApprovedLeaves = leaveRequests.filter(
+      (lv) => lv.stationId === st.id && lv.status === 'APPROUVE'
+    );
+    weeklyShifts.push(
+      ...generateWeeklyRotationForStation({
+        tenantId: st.tenantId,
+        stationId: st.id,
+        weekStartISO: currentMonday,
+        washers: stWashers,
+        approvedLeaves: stApprovedLeaves,
+        mode: 'MATIN_SOIR_ALTERNE',
+        actorEmail: 'direction@lagunesclean.ci',
+      })
+    );
+  }
+
   return {
     plans,
     tenants,
@@ -604,6 +859,10 @@ export function createInitialState(): ERPState {
     inventoryConsumptions: [],
     customers,
     auditLogs,
+    smsConfigs,
+    smsLogs,
+    weeklyShifts,
+    leaveRequests,
     idempotencyCache: {},
   };
 }
@@ -612,7 +871,59 @@ export function loadERPState(): ERPState {
   try {
     if (fs.existsSync(DATA_FILE)) {
       const raw = fs.readFileSync(DATA_FILE, 'utf-8');
-      return JSON.parse(raw) as ERPState;
+      const parsed = JSON.parse(raw) as ERPState;
+      let dirty = false;
+      const fresh = createInitialState();
+
+      const hasArchived = parsed.cashSessions?.some((s) => s.id.startsWith('sess-arch-'));
+      if (!hasArchived) {
+        const existingSessionIds = new Set((parsed.cashSessions ?? []).map((s) => s.id));
+        const existingLedgerIds = new Set((parsed.cashLedger ?? []).map((l) => l.id));
+        for (const s of fresh.cashSessions) {
+          if (s.id.startsWith('sess-arch-') && !existingSessionIds.has(s.id)) {
+            parsed.cashSessions.push(s);
+          }
+        }
+        for (const l of fresh.cashLedger) {
+          if (l.sessionId.startsWith('sess-arch-') && !existingLedgerIds.has(l.id)) {
+            parsed.cashLedger.push(l);
+          }
+        }
+        dirty = true;
+      }
+
+      if (!Array.isArray(parsed.smsConfigs) || parsed.smsConfigs.length === 0) {
+        parsed.smsConfigs = fresh.smsConfigs;
+        dirty = true;
+      }
+      if (!Array.isArray(parsed.smsLogs)) {
+        parsed.smsLogs = fresh.smsLogs;
+        dirty = true;
+      }
+      if (!Array.isArray(parsed.weeklyShifts) || parsed.weeklyShifts.length === 0) {
+        parsed.weeklyShifts = fresh.weeklyShifts;
+        dirty = true;
+      }
+      if (!Array.isArray(parsed.leaveRequests)) {
+        parsed.leaveRequests = fresh.leaveRequests;
+        dirty = true;
+      }
+      const washerDefaults = new Map(fresh.washers.map((w) => [w.id, w]));
+      for (const w of parsed.washers ?? []) {
+        if (!w.teamRole) {
+          w.teamRole = washerDefaults.get(w.id)?.teamRole ?? 'LAVEUR';
+          dirty = true;
+        }
+        if (!w.rotationGroup) {
+          w.rotationGroup = washerDefaults.get(w.id)?.rotationGroup ?? 'EQUIPE_A';
+          dirty = true;
+        }
+      }
+
+      if (dirty) {
+        saveERPState(parsed);
+      }
+      return parsed;
     }
   } catch (err) {
     console.error('Erreur lecture etat ERP v2:', err);
@@ -708,4 +1019,107 @@ export function updatePlanEntitlements(
   plan.entitlements = { ...entitlements };
   plan.updatedAt = new Date().toISOString();
   return plan;
+}
+
+export function computeCashClosuresHistory(
+  state: ERPState,
+  params: {
+    tenantId: string;
+    stationScope: string | 'ALL';
+    dateFrom?: string;
+    dateTo?: string;
+    statusFilter?: 'ALL' | 'CLOTUREE' | 'OUVERTE';
+    onlyVariance?: boolean;
+  }
+): CashClosuresHistoryResponse {
+  const {
+    tenantId,
+    stationScope,
+    dateFrom = '',
+    dateTo = '',
+    statusFilter = 'ALL',
+    onlyVariance = false,
+  } = params;
+
+  const isAllStations = stationScope === 'ALL' || !stationScope;
+  const stationById = new Map(
+    state.stations.filter((s) => s.tenantId === tenantId).map((s) => [s.id, s])
+  );
+
+  const fromMs = dateFrom ? new Date(`${dateFrom}T00:00:00.000`).getTime() : null;
+  const toMs = dateTo ? new Date(`${dateTo}T23:59:59.999`).getTime() : null;
+
+  const matchingSessions = state.cashSessions
+    .filter((s) => s.tenantId === tenantId)
+    .filter((s) => isAllStations || s.stationId === stationScope)
+    .filter((s) => statusFilter === 'ALL' || s.status === statusFilter)
+    .map((s) => recalculateSessionFromLedger({ ...s }, state.cashLedger))
+    .filter((s) => {
+      const refIso = s.closedAt ?? s.openedAt;
+      const ts = new Date(refIso).getTime();
+      if (fromMs !== null && Number.isFinite(fromMs) && ts < fromMs) return false;
+      if (toMs !== null && Number.isFinite(toMs) && ts > toMs) return false;
+      if (onlyVariance && (s.varianceFCFA ?? 0) === 0) return false;
+      return true;
+    })
+    .sort(
+      (a, b) =>
+        new Date(b.closedAt ?? b.openedAt).getTime() -
+        new Date(a.closedAt ?? a.openedAt).getTime()
+    );
+
+  const items: CashClosureHistoryItem[] = matchingSessions.map((session) => {
+    const station = stationById.get(session.stationId);
+    const entries = state.cashLedger
+      .filter((e) => e.tenantId === tenantId && e.sessionId === session.id)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    const paidTicketsCount = entries.filter((e) => e.entryType === 'PAYMENT_IN').length;
+
+    return {
+      session,
+      stationName: station?.name ?? 'Station',
+      stationCode: station?.code ?? 'ST',
+      commune: station?.commune ?? '',
+      paidTicketsCount,
+      entriesCount: entries.length,
+      entries,
+    };
+  });
+
+  const totals = items.reduce(
+    (acc, item) => {
+      acc.sessionsCount += 1;
+      if (item.session.status === 'CLOTUREE') acc.closedCount += 1;
+      acc.openingFloatFCFA += item.session.openingFloatFCFA;
+      acc.totalCashInFCFA += item.session.totalCashInFCFA;
+      acc.totalCashOutFCFA += item.session.totalCashOutFCFA;
+      acc.totalRefundsFCFA += item.session.totalRefundsFCFA;
+      acc.expectedCashFCFA += item.session.expectedCashFCFA;
+      acc.countedCashFCFA +=
+        typeof item.session.countedCashFCFA === 'number'
+          ? item.session.countedCashFCFA
+          : item.session.expectedCashFCFA;
+      acc.varianceFCFA += item.session.varianceFCFA ?? 0;
+      return acc;
+    },
+    {
+      sessionsCount: 0,
+      closedCount: 0,
+      openingFloatFCFA: 0,
+      totalCashInFCFA: 0,
+      totalCashOutFCFA: 0,
+      totalRefundsFCFA: 0,
+      expectedCashFCFA: 0,
+      countedCashFCFA: 0,
+      varianceFCFA: 0,
+    }
+  );
+
+  return {
+    scope: isAllStations ? 'ALL' : 'station',
+    dateFrom,
+    dateTo,
+    totals,
+    items,
+  };
 }

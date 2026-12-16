@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import {
+  AlertTriangle,
   Banknote,
   Building2,
   CarFront,
@@ -16,6 +17,7 @@ import {
   Sun,
   Users,
   X,
+  Zap,
 } from 'lucide-react';
 import { BaysQueueView } from './components/BaysQueueView.tsx';
 import { CashCheckoutModal } from './components/CashCheckoutModal.tsx';
@@ -29,14 +31,17 @@ import { PWAInstallButton } from './components/PWAInstallButton.tsx';
 import { ReceiptExportModal } from './components/ReceiptExportModal.tsx';
 import { SettingsView } from './components/SettingsView.tsx';
 import { SuperAdminView } from './components/SuperAdminView.tsx';
+import { VerticalPowerUpDock } from './components/VerticalPowerUpDock.tsx';
 import { WashersView } from './components/WashersView.tsx';
 import type { ReceiptDocumentData } from './lib/receiptExport.ts';
 import { useOnlineStatus } from './hooks/useOnlineStatus.ts';
 import { useOfflineCashQueue } from './hooks/useOfflineCashQueue.ts';
+import { useStockAlerts } from './hooks/useStockAlerts.ts';
 import { enqueueOfflineCashPayment } from './lib/offlineCashQueue.ts';
 import {
   addCashExpense,
   closeCashRegister,
+  consumeInventoryItem,
   createOrder,
   createStation,
   createStationBay,
@@ -52,6 +57,7 @@ import {
   restockInventoryItem,
   updateBayStatus,
   updateCompanyStationSettings,
+  updateInventoryThreshold,
   updateOrderStatus,
   updateStationBayConfig,
   updateTariffsSettings,
@@ -67,11 +73,12 @@ import {
   SPRING_SNAPPY,
   VIEW_VARIANTS,
 } from './lib/motion.ts';
-import type {
-  AnalyticsOverview,
-  UserRole,
-  WashTicket,
-  WorkspaceSnapshot,
+import {
+  formatInventoryQty,
+  type AnalyticsOverview,
+  type UserRole,
+  type WashTicket,
+  type WorkspaceSnapshot,
 } from './types/erp.ts';
 
 type NavTab =
@@ -132,9 +139,11 @@ export default function App() {
 
   const [showNewTicket, setShowNewTicket] = useState(false);
   const [defaultBayId, setDefaultBayId] = useState<string | undefined>(undefined);
+  const [defaultPackageId, setDefaultPackageId] = useState<string | undefined>(undefined);
   const [checkoutTicket, setCheckoutTicket] = useState<WashTicket | null>(null);
   const [receiptData, setReceiptData] = useState<ReceiptDocumentData | null>(null);
   const [showMobileMenu, setShowMobileMenu] = useState(false);
+  const [showMobilePowerUp, setShowMobilePowerUp] = useState(false);
 
   const [showNewStationModal, setShowNewStationModal] = useState(false);
   const [newStationName, setNewStationName] = useState('');
@@ -217,6 +226,8 @@ export default function App() {
     )
   );
 
+  const stockAlerts = useStockAlerts(workspace);
+
   const runMutation = async (fn: () => Promise<WorkspaceSnapshot>) => {
     try {
       setErrorMsg('');
@@ -270,8 +281,9 @@ export default function App() {
     }
   };
 
-  const openNewTicket = (bayId?: string) => {
+  const openNewTicket = (bayId?: string, packageId?: string) => {
     setDefaultBayId(bayId);
+    setDefaultPackageId(packageId);
     setShowNewTicket(true);
   };
 
@@ -372,6 +384,10 @@ export default function App() {
               {visibleNavItems.map((item) => {
                 const Icon = item.icon;
                 const active = activeTab === item.id;
+                const invAlertCount =
+                  item.id === 'inventory' && workspace?.plan.entitlements.allowInventoryModule
+                    ? stockAlerts.criticalCount
+                    : 0;
                 return (
                   <motion.button
                     key={item.id}
@@ -379,7 +395,7 @@ export default function App() {
                     whileHover={{ x: active ? 0 : 3 }}
                     whileTap={{ scale: 0.98 }}
                     onClick={() => setActiveTab(item.id)}
-                    className={`relative w-full min-h-[44px] flex items-center gap-3 px-3.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                    className={`relative w-full min-h-[44px] flex items-center justify-between gap-2 px-3.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
                       active
                         ? 'text-cyan-600 dark:text-cyan-300'
                         : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-white'
@@ -392,8 +408,19 @@ export default function App() {
                         className="absolute inset-0 rounded-xl bg-cyan-500/12 border border-cyan-500/35 shadow-[0_6px_18px_-6px_rgba(6,182,212,0.45)]"
                       />
                     )}
-                    <Icon className="relative z-10 w-4 h-4 shrink-0" />
-                    <span className="relative z-10">{item.label}</span>
+                    <span className="relative z-10 flex items-center gap-3 min-w-0">
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {invAlertCount > 0 && (
+                      <span
+                        title={`${invAlertCount} stock(s) critique(s)`}
+                        className="relative z-10 inline-flex items-center gap-1 text-xs font-mono tabular-nums font-bold text-rose-500 shrink-0"
+                      >
+                        <AlertTriangle className="w-3.5 h-3.5" />
+                        <span>{invAlertCount}</span>
+                      </span>
+                    )}
                   </motion.button>
                 );
               })}
@@ -439,6 +466,18 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
+              {activeTab !== 'superadmin' && workspace && (
+                <motion.button
+                  type="button"
+                  whileTap={BUTTON_TAP}
+                  onClick={() => setShowMobilePowerUp(true)}
+                  aria-label="Ouvrir Power-Up Services Primordiaux"
+                  className="md:hidden min-h-[40px] px-2.5 rounded-xl erp-surface-sub bg-white dark:bg-[#131A26] text-xs font-semibold text-cyan-600 dark:text-cyan-300 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Zap className="w-4 h-4 shrink-0" />
+                  <span>Power-Up</span>
+                </motion.button>
+              )}
               {activeTab !== 'superadmin' && (
                 <motion.button
                   type="button"
@@ -455,7 +494,11 @@ export default function App() {
             </div>
           </header>
 
-          <main className="flex-1 px-4 sm:px-6 lg:px-8 py-5 sm:py-6 max-w-[1440px] w-full mx-auto">
+          <main
+            className={`flex-1 px-4 sm:px-6 lg:px-8 py-5 sm:py-6 max-w-[1440px] w-full mx-auto ${
+              workspace && activeTab !== 'superadmin' ? 'md:pr-22 lg:pr-24' : ''
+            }`}
+          >
             {workspace?.tenant.status === 'SUSPENDED' && activeTab !== 'superadmin' && (
               <div className="mb-5 rounded-xl bg-rose-500/15 border border-rose-500/40 shadow-[0_12px_28px_-10px_rgba(244,63,94,0.35)] px-4 py-3 text-xs font-medium text-rose-500">
                 Compte entreprise suspendu par le SuperAdmin WashFlow : toutes les opérations sont bloquées jusqu’à réactivation.
@@ -560,6 +603,7 @@ export default function App() {
                   {activeTab === 'cash' && (
                     <CashRegisterView
                       workspace={workspace}
+                      sessionCtx={sessionCtx}
                       actorRole={sessionCtx.actorRole}
                       queuedTicketIds={offlineQueue.queuedTicketIds}
                       onOpenRegister={(floatAmt, key) =>
@@ -596,8 +640,24 @@ export default function App() {
                   {activeTab === 'inventory' && (
                     <InventoryView
                       workspace={workspace}
+                      actorRole={sessionCtx.actorRole}
+                      evaluatedItems={stockAlerts.evaluatedItems}
+                      criticalItems={stockAlerts.criticalItems}
+                      alertHistory={stockAlerts.alertHistory}
+                      soundEnabled={stockAlerts.soundEnabled}
+                      browserPermission={stockAlerts.browserPermission}
+                      onToggleSound={stockAlerts.toggleSound}
+                      onRequestBrowserPermission={stockAlerts.requestBrowserPermission}
+                      onAcknowledgeAlert={stockAlerts.acknowledgeAlert}
+                      onAcknowledgeAll={stockAlerts.acknowledgeAll}
                       onRestock={(id, payload, key) =>
                         runMutation(() => restockInventoryItem(sessionCtx, id, payload, key))
+                      }
+                      onConsume={(id, payload) =>
+                        runMutation(() => consumeInventoryItem(sessionCtx, id, payload))
+                      }
+                      onUpdateThreshold={(id, payload) =>
+                        runMutation(() => updateInventoryThreshold(sessionCtx, id, payload))
                       }
                     />
                   )}
@@ -683,7 +743,12 @@ export default function App() {
               }`}
             >
               <Menu className="w-5 h-5" />
-              <span>Plus</span>
+              <span>
+                Plus
+                {stockAlerts.criticalCount > 0 && workspace?.plan.entitlements.allowInventoryModule
+                  ? ` (${stockAlerts.criticalCount})`
+                  : ''}
+              </span>
             </motion.button>
           </div>
         </nav>
@@ -754,6 +819,10 @@ export default function App() {
                   {visibleNavItems.slice(3).map((item) => {
                     const Icon = item.icon;
                     const active = activeTab === item.id;
+                    const invAlertCount =
+                      item.id === 'inventory' && workspace?.plan.entitlements.allowInventoryModule
+                        ? stockAlerts.criticalCount
+                        : 0;
                     return (
                       <motion.button
                         key={item.id}
@@ -763,14 +832,22 @@ export default function App() {
                           setActiveTab(item.id);
                           setShowMobileMenu(false);
                         }}
-                        className={`min-h-[48px] flex items-center gap-3 px-4 rounded-xl text-sm font-medium ${
+                        className={`min-h-[48px] flex items-center justify-between gap-3 px-4 rounded-xl text-sm font-medium ${
                           active
                             ? 'bg-cyan-500/15 border border-cyan-500/35 text-cyan-400'
                             : 'bg-slate-50 dark:bg-[#0B0F17] erp-surface-sub text-slate-700 dark:text-slate-200'
                         }`}
                       >
-                        <Icon className="w-4 h-4" />
-                        <span>{item.label}</span>
+                        <span className="flex items-center gap-3">
+                          <Icon className="w-4 h-4" />
+                          <span>{item.label}</span>
+                        </span>
+                        {invAlertCount > 0 && (
+                          <span className="inline-flex items-center gap-1 text-xs font-mono tabular-nums font-bold text-rose-500">
+                            <AlertTriangle className="w-3.5 h-3.5" />
+                            <span>{invAlertCount}</span>
+                          </span>
+                        )}
                       </motion.button>
                     );
                   })}
@@ -873,6 +950,7 @@ export default function App() {
               key="new-ticket-modal"
               workspace={workspace}
               defaultBayId={defaultBayId}
+              defaultPackageId={defaultPackageId}
               onClose={() => setShowNewTicket(false)}
               onSubmit={(payload, key) =>
                 runMutation(() => createOrder(sessionCtx, payload, key))
@@ -917,6 +995,90 @@ export default function App() {
             />
           )}
         </AnimatePresence>
+
+        {workspace && activeTab !== 'superadmin' && (
+          <VerticalPowerUpDock
+            workspace={workspace}
+            activeTab={activeTab}
+            criticalStockCount={stockAlerts.criticalCount}
+            isOnline={isOnline}
+            mobileOpen={showMobilePowerUp}
+            onCloseMobile={() => setShowMobilePowerUp(false)}
+            onQuickTicket={(packageId) => openNewTicket(undefined, packageId)}
+            onOpenCheckout={(ticket) => setCheckoutTicket(ticket)}
+            onOpenReceipt={(doc) => setReceiptData(doc)}
+            onNavigate={(tab) => setActiveTab(tab)}
+          />
+        )}
+
+        {/* Automatic Floating Stock Alert Toasts */}
+        <div
+          aria-live="assertive"
+          className="fixed top-20 right-4 md:right-22 z-50 w-[calc(100%-2rem)] max-w-sm space-y-2 pointer-events-none"
+        >
+          <AnimatePresence>
+            {stockAlerts.activeToasts.map((toast) => (
+              <motion.div
+                key={toast.id}
+                initial={{ opacity: 0, x: 24, scale: 0.96 }}
+                animate={{ opacity: 1, x: 0, scale: 1 }}
+                exit={{ opacity: 0, x: 24, scale: 0.96 }}
+                transition={SPRING_SNAPPY}
+                role="alert"
+                className="pointer-events-auto rounded-2xl bg-white/95 dark:bg-[#131A26]/95 backdrop-blur-md border border-rose-500/45 shadow-[0_18px_40px_-10px_rgba(244,63,94,0.4)] p-4 space-y-2.5"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-rose-600 dark:text-rose-300">
+                        {toast.severity === 'URGENT'
+                          ? 'Alerte stock critique urgente'
+                          : 'Seuil critique atteint'}{' '}
+                        · {toast.stationName}
+                      </div>
+                      <div className="text-xs font-semibold text-slate-900 dark:text-white mt-0.5 truncate">
+                        {toast.itemName}
+                      </div>
+                      <div className="text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-300 mt-0.5">
+                        Reste {formatInventoryQty(toast.quantityMilli, toast.unit)} (seuil{' '}
+                        {formatInventoryQty(toast.minThresholdMilli, toast.unit)})
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Fermer la notification"
+                    onClick={() => stockAlerts.dismissToast(toast.id)}
+                    className="text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => stockAlerts.acknowledgeAlert(toast.id)}
+                    className="min-h-[32px] px-2.5 rounded-lg erp-surface-sub text-[11px] font-medium text-slate-600 dark:text-slate-300 cursor-pointer"
+                  >
+                    Acquitter
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('inventory');
+                      stockAlerts.dismissToast(toast.id);
+                    }}
+                    className="min-h-[32px] px-3 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-semibold cursor-pointer"
+                  >
+                    Ouvrir Stocks
+                  </button>
+                </div>
+              </motion.div>
+            ))}
+          </AnimatePresence>
+        </div>
 
         <OfflineIndicator
           items={offlineQueue.items}

@@ -5,6 +5,7 @@ import {
   CarFront,
   Check,
   Database,
+  MessageSquare,
   Moon,
   Plus,
   RefreshCw,
@@ -24,15 +25,17 @@ import {
   EASE_OUT_EXPO,
   SPRING_SNAPPY,
 } from '../lib/motion.ts';
+import { SmsGatewaySettingsPanel } from './SmsGatewaySettingsPanel.tsx';
 import {
   formatFCFA,
   VEHICLE_CATEGORY_LABELS,
+  type SmsGatewayProvider,
   type UserRole,
   type VehicleCategory,
   type WorkspaceSnapshot,
 } from '../types/erp.ts';
 
-type SettingsSection = 'company' | 'bays' | 'tariffs' | 'preferences';
+type SettingsSection = 'company' | 'bays' | 'tariffs' | 'sms' | 'preferences';
 
 interface SettingsViewProps {
   workspace: WorkspaceSnapshot;
@@ -66,6 +69,21 @@ interface SettingsViewProps {
     }>;
     options: Array<{ id: string; priceFCFA: number }>;
   }) => Promise<void>;
+  onSaveSmsConfig: (payload: {
+    enabled?: boolean;
+    provider?: SmsGatewayProvider;
+    senderId?: string;
+    templateText?: string;
+    costPerSmsFCFA?: number;
+    simulateFailureRatePercent?: number;
+  }) => Promise<void>;
+  onSendSms: (payload: {
+    ticketId?: string;
+    recipientPhone?: string;
+    clientName?: string;
+    customMessage?: string;
+    triggerType?: 'MANUAL_RESEND' | 'GATEWAY_TEST';
+  }) => Promise<void>;
   onResetDemo: () => Promise<void>;
 }
 
@@ -80,6 +98,7 @@ const SECTIONS: Array<{
   { id: 'company', label: 'Entreprise & Station', icon: Building2 },
   { id: 'bays', label: 'Postes & Baies', icon: CarFront },
   { id: 'tariffs', label: 'Tarifs & Commissions', icon: Tag },
+  { id: 'sms', label: 'Passerelle SMS CI', icon: MessageSquare },
   { id: 'preferences', label: 'PWA & Préférences', icon: SlidersHorizontal },
 ];
 
@@ -98,6 +117,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onCreateBay,
   onUpdateBayConfig,
   onSaveTariffs,
+  onSaveSmsConfig,
+  onSendSms,
   onResetDemo,
 }) => {
   const isOnline = useOnlineStatus();
@@ -1091,6 +1112,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </section>
         </motion.div>
+      )}
+
+      {/* SECTION 5: CÔTE D'IVOIRE SMS GATEWAY */}
+      {section === 'sms' && (
+        <SmsGatewaySettingsPanel
+          workspace={workspace}
+          actorRole={actorRole}
+          onSaveSmsConfig={onSaveSmsConfig}
+          onSendSms={onSendSms}
+        />
       )}
     </div>
   );

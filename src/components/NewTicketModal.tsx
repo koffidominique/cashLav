@@ -19,6 +19,7 @@ import {
 interface NewTicketModalProps {
   workspace: WorkspaceSnapshot;
   defaultBayId?: string;
+  defaultPackageId?: string;
   onClose: () => void;
   onSubmit: (
     payload: {
@@ -41,6 +42,7 @@ const CATEGORIES: VehicleCategory[] = ['BERLINE', 'SUV_4X4', 'PICKUP', 'MOTO', '
 export const NewTicketModal: React.FC<NewTicketModalProps> = ({
   workspace,
   defaultBayId,
+  defaultPackageId,
   onClose,
   onSubmit,
 }) => {
@@ -55,7 +57,7 @@ export const NewTicketModal: React.FC<NewTicketModalProps> = ({
   const [clientName, setClientName] = useState('');
   const [clientPhone, setClientPhone] = useState('+225 ');
   const [packageId, setPackageId] = useState(
-    workspace.packages[1]?.id ?? workspace.packages[0]?.id ?? ''
+    defaultPackageId || workspace.packages[1]?.id || workspace.packages[0]?.id || ''
   );
   const [extraOptionIds, setExtraOptionIds] = useState<string[]>([]);
   const [bayId, setBayId] = useState<string>(defaultBayId || freeBays[0]?.id || '');

@@ -1,4 +1,5 @@
 import express from 'express';
+import http from 'http';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import { computeAnalyticsOverview } from './src/server/analytics.ts';
@@ -6,6 +7,7 @@ import {
   appendAuditLog,
   assertTenantActive,
   canTransitionTicket,
+  computeCashClosuresHistory,
   createInitialState,
   getTenantAndPlan,
   loadERPState,
@@ -14,20 +16,40 @@ import {
   saveERPState,
   updatePlanEntitlements,
 } from './src/server/store.ts';
+import {
+  applyLeaveToWeeklyShifts,
+  buildWeekDates,
+  generateWeeklyRotationForStation,
+  getMondayISO,
+  getShiftDefaultWindow,
+} from './src/server/planning.ts';
+import {
+  createDefaultSmsConfig,
+  renderVehicleReadySms,
+  simulateIvorianSmsDispatch,
+} from './src/server/smsGateway.ts';
 import type {
+  AttendanceState,
   BayStatus,
   CashDenominationCount,
   CashLedgerEntry,
   ExpenseCategory,
+  LeaveType,
   PlanCode,
   PlanEntitlements,
+  ShiftType,
+  SmsGatewayProvider,
+  SmsMessageLog,
+  StaffLeaveRequest,
   Station,
   TenantStatus,
   TicketStatus,
   UserRole,
   VehicleCategory,
   Washer,
+  WasherRotationGroup,
   WasherStatus,
+  WasherTeamRole,
   WashTicket,
   WorkspaceSnapshot,
 } from './src/types/erp.ts';
@@ -66,6 +88,12 @@ async function startServer() {
     }
 
     const activeStationId = activeStation.id;
+    let smsConfig = state.smsConfigs.find((c) => c.tenantId === tenantId);
+    if (!smsConfig) {
+      smsConfig = createDefaultSmsConfig(tenantId);
+      state.smsConfigs.push(smsConfig);
+    }
+
     return {
       tenant,
       plan,
@@ -90,6 +118,17 @@ async function startServer() {
         (i) => i.tenantId === tenantId && i.stationId === activeStationId
       ),
       customers: state.customers.filter((c) => c.tenantId === tenantId),
+      smsConfig,
+      smsLogs: state.smsLogs
+        .filter((m) => m.tenantId === tenantId && m.stationId === activeStationId)
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+        .slice(0, 60),
+      weeklyShifts: state.weeklyShifts.filter(
+        (s) => s.tenantId === tenantId && s.stationId === activeStationId
+      ),
+      leaveRequests: state.leaveRequests
+        .filter((l) => l.tenantId === tenantId && l.stationId === activeStationId)
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
     };
   }
 
@@ -245,7 +284,8 @@ async function startServer() {
       state.inventory.push(
         { id: `inv-shampoo-${stationId}`, tenantId, stationId, sku: 'SHAMPOO', name: 'Shampoing Mousse Active (20L)', unit: 'L', quantityMilli: 20000, minThresholdMilli: 5000, unitCostFCFA: 1850, updatedAt: new Date().toISOString() },
         { id: `inv-wax-${stationId}`, tenantId, stationId, sku: 'WAX', name: 'Cire Brillance Carnauba', unit: 'L', quantityMilli: 5000, minThresholdMilli: 3000, unitCostFCFA: 4500, updatedAt: new Date().toISOString() },
-        { id: `inv-rim-${stationId}`, tenantId, stationId, sku: 'RIM', name: 'Nettoyant Jantes & Moteur', unit: 'L', quantityMilli: 10000, minThresholdMilli: 4000, unitCostFCFA: 2600, updatedAt: new Date().toISOString() }
+        { id: `inv-rim-${stationId}`, tenantId, stationId, sku: 'RIM', name: 'Nettoyant Jantes & Moteur', unit: 'L', quantityMilli: 10000, minThresholdMilli: 4000, unitCostFCFA: 2600, updatedAt: new Date().toISOString() },
+        { id: `inv-micro-${stationId}`, tenantId, stationId, sku: 'MICRO', name: 'Chiffons Microfibres Pro', unit: 'u', quantityMilli: 18000, minThresholdMilli: 12000, unitCostFCFA: 900, updatedAt: new Date().toISOString() }
       );
 
       appendAuditLog(state, {
@@ -484,9 +524,58 @@ async function startServer() {
       }
 
       ticket.status = status;
+
+      let smsLog: SmsMessageLog | null = null;
+      if (status === 'PRET_A_ENCAISSER') {
+        const { actorEmail, actorRole } = getContext(req);
+        let smsConfig = state.smsConfigs.find((c) => c.tenantId === tenantId);
+        if (!smsConfig) {
+          smsConfig = createDefaultSmsConfig(tenantId);
+          state.smsConfigs.push(smsConfig);
+        }
+        const station = state.stations.find((s) => s.id === stationId && s.tenantId === tenantId);
+        const alreadySentAuto = state.smsLogs.some(
+          (m) =>
+            m.tenantId === tenantId &&
+            m.ticketId === ticket.id &&
+            m.triggerType === 'AUTO_VEHICLE_READY' &&
+            m.status === 'DELIVERED'
+        );
+        if (smsConfig.enabled && station && !alreadySentAuto) {
+          const messageBody = renderVehicleReadySms(smsConfig.templateText, {
+            clientName: ticket.clientName,
+            vehicleModel: ticket.vehicleModel,
+            licensePlate: ticket.licensePlate,
+            stationName: station.name,
+            ticketNumber: ticket.ticketNumber,
+            totalFCFA: ticket.totalFCFA,
+          });
+          smsLog = simulateIvorianSmsDispatch({
+            config: smsConfig,
+            tenantId,
+            station,
+            recipientPhone: ticket.clientPhone,
+            clientName: ticket.clientName,
+            messageBody,
+            triggerType: 'AUTO_VEHICLE_READY',
+            triggeredBy: actorEmail || 'Automate Fin de Lavage',
+            ticket,
+          });
+          state.smsLogs.unshift(smsLog);
+          appendAuditLog(state, {
+            tenantId,
+            stationId,
+            actorEmail,
+            actorRole,
+            action: smsLog.status === 'DELIVERED' ? 'SMS_AUTO_DISPATCHED' : 'SMS_DISPATCH_FAILED',
+            details: `${smsLog.provider} → ${smsLog.recipientPhone} (${ticket.ticketNumber}) · ${smsLog.deliveryReceiptCode}`,
+          });
+        }
+      }
+
       saveERPState(state);
       broadcastEvent(tenantId, 'erp_updated', { type: 'order_status', stationId });
-      res.json({ ticket, workspace: buildWorkspaceSnapshot(tenantId, stationId) });
+      res.json({ ticket, smsLog, workspace: buildWorkspaceSnapshot(tenantId, stationId) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erreur statut commande' });
     }
@@ -636,11 +725,15 @@ async function startServer() {
 
       // Idempotent inventory deduction (never deducts twice for the same ticketId + item)
       const pkg = state.packages.find((p) => p.id === ticket.packageId);
+      const lowStockCrossed: string[] = [];
       if (pkg) {
+        const microUnitsMilli =
+          pkg.id === 'pkg-detailing' ? 2000 : pkg.id === 'pkg-complet' || pkg.id === 'pkg-moteur' ? 1000 : 0;
         const deductSpec = [
           { sku: 'SHAMPOO', ml: pkg.shampooMl },
           { sku: 'WAX', ml: pkg.waxMl },
           { sku: 'RIM', ml: pkg.rimCleanerMl },
+          { sku: 'MICRO', ml: microUnitsMilli },
         ];
         for (const spec of deductSpec) {
           if (spec.ml <= 0) continue;
@@ -652,8 +745,12 @@ async function startServer() {
             (c) => c.ticketId === ticket.id && c.inventoryItemId === item.id
           );
           if (!alreadyDeducted) {
+            const wasAbove = item.quantityMilli > item.minThresholdMilli;
             item.quantityMilli = Math.max(0, item.quantityMilli - spec.ml);
             item.updatedAt = now;
+            if (wasAbove && item.quantityMilli <= item.minThresholdMilli) {
+              lowStockCrossed.push(item.name);
+            }
             state.inventoryConsumptions.push({
               id: `cons-${Date.now()}-${spec.sku}`,
               tenantId,
@@ -666,6 +763,17 @@ async function startServer() {
             });
           }
         }
+      }
+
+      if (lowStockCrossed.length > 0) {
+        appendAuditLog(state, {
+          tenantId,
+          stationId,
+          actorEmail,
+          actorRole,
+          action: 'INVENTORY_CRITICAL_THRESHOLD',
+          details: `Seuil critique atteint après lavage : ${lowStockCrossed.join(', ')}`,
+        });
       }
 
       // Loyalty update
@@ -1057,6 +1165,41 @@ async function startServer() {
     }
   });
 
+  // Cash Register: Past Daily Closures & History Search for Manager
+  app.get('/api/v1/cash/closures-history', (req, res) => {
+    try {
+      const { tenantId, stationId, actorRole } = getContext(req);
+      assertTenantActive(state, tenantId);
+
+      const requestedScope = String(req.query.stationId || stationId || 'ALL');
+      const stationScope =
+        actorRole === 'CASHIER'
+          ? stationId || requestedScope
+          : requestedScope;
+
+      const dateFrom = req.query.dateFrom ? String(req.query.dateFrom) : '';
+      const dateTo = req.query.dateTo ? String(req.query.dateTo) : '';
+      const statusFilterRaw = String(req.query.status || 'ALL');
+      const statusFilter =
+        statusFilterRaw === 'CLOTUREE' || statusFilterRaw === 'OUVERTE'
+          ? statusFilterRaw
+          : 'ALL';
+      const onlyVariance = String(req.query.onlyVariance || '') === 'true';
+
+      const result = computeCashClosuresHistory(state, {
+        tenantId,
+        stationScope,
+        dateFrom,
+        dateTo,
+        statusFilter,
+        onlyVariance,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Erreur historique clôtures' });
+    }
+  });
+
   // Bays, Washers, Inventory (strictly station-scoped)
   app.patch('/api/v1/bays/:id', (req, res) => {
     try {
@@ -1086,10 +1229,12 @@ async function startServer() {
     try {
       const { tenantId, stationId } = getContext(req);
       assertTenantActive(state, tenantId);
-      const { fullName, phone, specialty } = req.body as {
+      const { fullName, phone, specialty, teamRole, rotationGroup } = req.body as {
         fullName: string;
         phone: string;
         specialty: string;
+        teamRole?: WasherTeamRole;
+        rotationGroup?: WasherRotationGroup;
       };
       if (!fullName?.trim()) {
         res.status(400).json({ error: 'Nom complet requis.' });
@@ -1103,9 +1248,15 @@ async function startServer() {
         phone: (phone || '+225').trim(),
         specialty: (specialty || 'Lavage Complet').trim(),
         status: 'DISPONIBLE',
+        teamRole: teamRole === 'CHEF_EQUIPE' ? 'CHEF_EQUIPE' : 'LAVEUR',
+        rotationGroup:
+          rotationGroup === 'EQUIPE_B' || rotationGroup === 'POLYVALENT'
+            ? rotationGroup
+            : 'EQUIPE_A',
       };
       state.washers.push(washer);
       saveERPState(state);
+      broadcastEvent(tenantId, 'erp_updated', { type: 'washer_created', stationId });
       res.status(201).json({ washer, workspace: buildWorkspaceSnapshot(tenantId, stationId) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erreur ajout laveur' });
@@ -1128,6 +1279,462 @@ async function startServer() {
       res.json({ washer, workspace: buildWorkspaceSnapshot(tenantId, stationId) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erreur statut laveur' });
+    }
+  });
+
+  app.patch('/api/v1/washers/:id/role', (req, res) => {
+    try {
+      const { tenantId, stationId, actorEmail, actorRole } = getContext(req);
+      if (actorRole === 'CASHIER') {
+        res.status(403).json({ error: 'Seul un manager ou gérant peut modifier le rôle ou la rotation.' });
+        return;
+      }
+      assertTenantActive(state, tenantId);
+      const washer = state.washers.find(
+        (w) => w.id === req.params.id && w.tenantId === tenantId && w.stationId === stationId
+      );
+      if (!washer) {
+        res.status(404).json({ error: 'Membre d’équipe introuvable sur cette station.' });
+        return;
+      }
+      const { teamRole, rotationGroup } = req.body as {
+        teamRole?: WasherTeamRole;
+        rotationGroup?: WasherRotationGroup;
+      };
+      if (teamRole === 'LAVEUR' || teamRole === 'CHEF_EQUIPE') {
+        washer.teamRole = teamRole;
+      }
+      if (
+        rotationGroup === 'EQUIPE_A' ||
+        rotationGroup === 'EQUIPE_B' ||
+        rotationGroup === 'POLYVALENT'
+      ) {
+        washer.rotationGroup = rotationGroup;
+      }
+      appendAuditLog(state, {
+        tenantId,
+        stationId,
+        actorEmail,
+        actorRole,
+        action: 'STAFF_ROLE_UPDATED',
+        details: `${washer.fullName} → ${washer.teamRole} (${washer.rotationGroup})`,
+      });
+      saveERPState(state);
+      broadcastEvent(tenantId, 'erp_updated', { type: 'washer_role_updated', stationId });
+      res.json({ washer, workspace: buildWorkspaceSnapshot(tenantId, stationId) });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Erreur mise à jour rôle' });
+    }
+  });
+
+  // ================= CÔTE D'IVOIRE SMS GATEWAY APIs =================
+  app.put('/api/v1/sms/config', (req, res) => {
+    try {
+      const { tenantId, stationId, actorEmail, actorRole } = getContext(req);
+      if (actorRole === 'CASHIER') {
+        res.status(403).json({ error: 'Permission insuffisante pour configurer la passerelle SMS.' });
+        return;
+      }
+      assertTenantActive(state, tenantId);
+
+      let config = state.smsConfigs.find((c) => c.tenantId === tenantId);
+      if (!config) {
+        config = createDefaultSmsConfig(tenantId);
+        state.smsConfigs.push(config);
+      }
+
+      const {
+        enabled,
+        provider,
+        senderId,
+        templateText,
+        costPerSmsFCFA,
+        simulateFailureRatePercent,
+      } = req.body as {
+        enabled?: boolean;
+        provider?: SmsGatewayProvider;
+        senderId?: string;
+        templateText?: string;
+        costPerSmsFCFA?: number;
+        simulateFailureRatePercent?: number;
+      };
+
+      if (typeof enabled === 'boolean') config.enabled = enabled;
+      if (
+        provider === 'ORANGE_CI_SMS' ||
+        provider === 'MTN_CI_SMS' ||
+        provider === 'MOOV_CI_SMS' ||
+        provider === 'LAFRICAINEMOBILE_CI'
+      ) {
+        config.provider = provider;
+      }
+      if (typeof senderId === 'string' && senderId.trim()) {
+        config.senderId = senderId.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 11).toUpperCase() || 'IVOIREWASH';
+      }
+      if (typeof templateText === 'string' && templateText.trim()) {
+        config.templateText = templateText.trim();
+      }
+      if (typeof costPerSmsFCFA === 'number' && Number.isFinite(costPerSmsFCFA)) {
+        config.costPerSmsFCFA = Math.max(0, Math.round(costPerSmsFCFA));
+      }
+      if (
+        typeof simulateFailureRatePercent === 'number' &&
+        Number.isFinite(simulateFailureRatePercent)
+      ) {
+        config.simulateFailureRatePercent = Math.max(0, Math.min(100, Math.round(simulateFailureRatePercent)));
+      }
+      config.updatedAt = new Date().toISOString();
+
+      appendAuditLog(state, {
+        tenantId,
+        stationId,
+        actorEmail,
+        actorRole,
+        action: 'SMS_CONFIG_UPDATED',
+        details: `Passerelle ${config.provider} (${config.enabled ? 'active' : 'en pause'}) · Sender ${config.senderId}`,
+      });
+      saveERPState(state);
+      broadcastEvent(tenantId, 'erp_updated', { type: 'sms_config_updated', stationId });
+      res.json({ smsConfig: config, workspace: buildWorkspaceSnapshot(tenantId, stationId) });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Erreur configuration SMS' });
+    }
+  });
+
+  app.post('/api/v1/sms/send', (req, res) => {
+    try {
+      const { tenantId, stationId, actorEmail, actorRole } = getContext(req);
+      assertTenantActive(state, tenantId);
+      const station = state.stations.find((s) => s.id === stationId && s.tenantId === tenantId);
+      if (!station) {
+        res.status(404).json({ error: 'Station introuvable.' });
+        return;
+      }
+
+      let config = state.smsConfigs.find((c) => c.tenantId === tenantId);
+      if (!config) {
+        config = createDefaultSmsConfig(tenantId);
+        state.smsConfigs.push(config);
+      }
+
+      const { ticketId, recipientPhone, clientName, customMessage, triggerType } = req.body as {
+        ticketId?: string;
+        recipientPhone?: string;
+        clientName?: string;
+        customMessage?: string;
+        triggerType?: 'MANUAL_RESEND' | 'GATEWAY_TEST';
+      };
+
+      let smsLog: SmsMessageLog;
+      if (ticketId) {
+        const ticket = state.tickets.find(
+          (t) => t.id === ticketId && t.tenantId === tenantId && t.stationId === stationId
+        );
+        if (!ticket) {
+          res.status(404).json({ error: 'Ticket introuvable pour envoi SMS.' });
+          return;
+        }
+        const messageBody =
+          customMessage?.trim() ||
+          renderVehicleReadySms(config.templateText, {
+            clientName: ticket.clientName,
+            vehicleModel: ticket.vehicleModel,
+            licensePlate: ticket.licensePlate,
+            stationName: station.name,
+            ticketNumber: ticket.ticketNumber,
+            totalFCFA: ticket.totalFCFA,
+          });
+        smsLog = simulateIvorianSmsDispatch({
+          config,
+          tenantId,
+          station,
+          recipientPhone: recipientPhone?.trim() || ticket.clientPhone,
+          clientName: ticket.clientName,
+          messageBody,
+          triggerType: triggerType || 'MANUAL_RESEND',
+          triggeredBy: actorEmail,
+          ticket,
+        });
+      } else {
+        if (!recipientPhone?.trim()) {
+          res.status(400).json({ error: 'Numéro destinataire +225 requis pour le test passerelle.' });
+          return;
+        }
+        const messageBody =
+          customMessage?.trim() ||
+          `[TEST PASSERELLE CI] Station ${station.name} connectée via ${config.senderId}.`;
+        smsLog = simulateIvorianSmsDispatch({
+          config,
+          tenantId,
+          station,
+          recipientPhone: recipientPhone.trim(),
+          clientName: (clientName || 'Test Passerelle CI').trim(),
+          messageBody,
+          triggerType: 'GATEWAY_TEST',
+          triggeredBy: actorEmail,
+        });
+      }
+
+      state.smsLogs.unshift(smsLog);
+      appendAuditLog(state, {
+        tenantId,
+        stationId,
+        actorEmail,
+        actorRole,
+        action: smsLog.status === 'DELIVERED' ? 'SMS_SENT' : 'SMS_DISPATCH_FAILED',
+        details: `${smsLog.triggerType} → ${smsLog.recipientPhone} (${smsLog.carrierLabel}) · ${smsLog.deliveryReceiptCode}`,
+      });
+      saveERPState(state);
+      broadcastEvent(tenantId, 'erp_updated', { type: 'sms_sent', stationId });
+      res.status(201).json({ smsLog, workspace: buildWorkspaceSnapshot(tenantId, stationId) });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Erreur envoi SMS' });
+    }
+  });
+
+  // ================= WEEKLY PLANNING, ATTENDANCE & LEAVES APIs =================
+  app.put('/api/v1/planning/shifts', (req, res) => {
+    try {
+      const { tenantId, stationId, actorEmail, actorRole } = getContext(req);
+      assertTenantActive(state, tenantId);
+      const { washerId, dateISO, shiftType, attendance, checkInTime, note } = req.body as {
+        washerId: string;
+        dateISO: string;
+        shiftType: ShiftType;
+        attendance?: AttendanceState;
+        checkInTime?: string;
+        note?: string;
+      };
+
+      const washer = state.washers.find(
+        (w) => w.id === washerId && w.tenantId === tenantId && w.stationId === stationId
+      );
+      if (!washer) {
+        res.status(404).json({ error: 'Laveur ou chef d’équipe introuvable sur cette station.' });
+        return;
+      }
+      if (!dateISO || !/^\d{4}-\d{2}-\d{2}$/.test(dateISO)) {
+        res.status(400).json({ error: 'Date planning invalide (YYYY-MM-DD attendu).' });
+        return;
+      }
+
+      const weekStartISO = getMondayISO(dateISO);
+      const dayIndex = buildWeekDates(weekStartISO).findIndex((d) => d.dateISO === dateISO);
+      const win = getShiftDefaultWindow(shiftType);
+      const nowIso = new Date().toISOString();
+
+      let assignment = state.weeklyShifts.find(
+        (s) =>
+          s.tenantId === tenantId &&
+          s.stationId === stationId &&
+          s.washerId === washerId &&
+          s.dateISO === dateISO
+      );
+
+      const resolvedAttendance = attendance || win.defaultAttendance;
+      if (assignment) {
+        assignment.shiftType = shiftType;
+        assignment.attendance = resolvedAttendance;
+        assignment.startTime = win.startTime;
+        assignment.endTime = win.endTime;
+        assignment.checkInTime =
+          checkInTime !== undefined
+            ? checkInTime || undefined
+            : resolvedAttendance === 'PRESENT' && !assignment.checkInTime
+              ? win.startTime
+              : assignment.checkInTime;
+        if (note !== undefined) assignment.note = note.trim() || undefined;
+        assignment.updatedBy = actorEmail;
+        assignment.updatedAt = nowIso;
+      } else {
+        assignment = {
+          id: `sh-${stationId}-${washerId}-${dateISO}`,
+          tenantId,
+          stationId,
+          weekStartISO,
+          dayIndex: dayIndex >= 0 ? dayIndex : 0,
+          dateISO,
+          washerId,
+          shiftType,
+          attendance: resolvedAttendance,
+          startTime: win.startTime,
+          endTime: win.endTime,
+          checkInTime:
+            checkInTime || (resolvedAttendance === 'PRESENT' ? win.startTime : undefined),
+          note: note?.trim() || undefined,
+          updatedBy: actorEmail,
+          updatedAt: nowIso,
+        };
+        state.weeklyShifts.push(assignment);
+      }
+
+      appendAuditLog(state, {
+        tenantId,
+        stationId,
+        actorEmail,
+        actorRole,
+        action: 'PLANNING_SHIFT_UPDATED',
+        details: `${washer.fullName} · ${dateISO} → ${shiftType} (${resolvedAttendance})`,
+      });
+      saveERPState(state);
+      broadcastEvent(tenantId, 'erp_updated', { type: 'planning_updated', stationId });
+      res.json({ assignment, workspace: buildWorkspaceSnapshot(tenantId, stationId) });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Erreur planning' });
+    }
+  });
+
+  app.post('/api/v1/planning/rotate', (req, res) => {
+    try {
+      const { tenantId, stationId, actorEmail, actorRole } = getContext(req);
+      if (actorRole === 'CASHIER') {
+        res.status(403).json({ error: 'Seul un manager ou gérant peut générer les rotations.' });
+        return;
+      }
+      assertTenantActive(state, tenantId);
+      const { weekStartISO, mode } = req.body as {
+        weekStartISO: string;
+        mode?: 'MATIN_SOIR_ALTERNE' | 'EQUIPE_CONTINU';
+      };
+
+      const normalizedMonday = getMondayISO(weekStartISO || new Date());
+      const stWashers = state.washers.filter(
+        (w) => w.tenantId === tenantId && w.stationId === stationId
+      );
+      const approvedLeaves = state.leaveRequests.filter(
+        (lv) => lv.tenantId === tenantId && lv.stationId === stationId && lv.status === 'APPROUVE'
+      );
+
+      // Remove existing shifts for this station + week before regenerating cleanly
+      state.weeklyShifts = state.weeklyShifts.filter(
+        (s) => !(s.tenantId === tenantId && s.stationId === stationId && s.weekStartISO === normalizedMonday)
+      );
+
+      const generated = generateWeeklyRotationForStation({
+        tenantId,
+        stationId,
+        weekStartISO: normalizedMonday,
+        washers: stWashers,
+        approvedLeaves,
+        mode: mode === 'EQUIPE_CONTINU' ? 'EQUIPE_CONTINU' : 'MATIN_SOIR_ALTERNE',
+        actorEmail,
+      });
+      state.weeklyShifts.push(...generated);
+
+      appendAuditLog(state, {
+        tenantId,
+        stationId,
+        actorEmail,
+        actorRole,
+        action: 'PLANNING_ROTATION_GENERATED',
+        details: `Semaine ${normalizedMonday} (${mode || 'MATIN_SOIR_ALTERNE'}) · ${generated.length} créneaux`,
+      });
+      saveERPState(state);
+      broadcastEvent(tenantId, 'erp_updated', { type: 'planning_rotated', stationId });
+      res.status(201).json({
+        generatedCount: generated.length,
+        workspace: buildWorkspaceSnapshot(tenantId, stationId),
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Erreur génération rotation' });
+    }
+  });
+
+  app.post('/api/v1/planning/leaves', (req, res) => {
+    try {
+      const { tenantId, stationId, actorEmail, actorRole } = getContext(req);
+      assertTenantActive(state, tenantId);
+      const { washerId, leaveType, startDateISO, endDateISO, reason } = req.body as {
+        washerId: string;
+        leaveType: LeaveType;
+        startDateISO: string;
+        endDateISO: string;
+        reason: string;
+      };
+
+      const washer = state.washers.find(
+        (w) => w.id === washerId && w.tenantId === tenantId && w.stationId === stationId
+      );
+      if (!washer) {
+        res.status(404).json({ error: 'Employé introuvable sur cette station.' });
+        return;
+      }
+      if (!startDateISO || !endDateISO || endDateISO < startDateISO || !reason?.trim()) {
+        res.status(400).json({ error: 'Dates de congé valides et motif obligatoire requis.' });
+        return;
+      }
+
+      const leave: StaffLeaveRequest = {
+        id: `lv-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        tenantId,
+        stationId,
+        washerId,
+        leaveType: leaveType || 'CONGE_ANNUEL',
+        startDateISO,
+        endDateISO,
+        reason: reason.trim(),
+        status: 'EN_ATTENTE',
+        createdAt: new Date().toISOString(),
+      };
+      state.leaveRequests.unshift(leave);
+
+      appendAuditLog(state, {
+        tenantId,
+        stationId,
+        actorEmail,
+        actorRole,
+        action: 'LEAVE_REQUEST_CREATED',
+        details: `${washer.fullName} · ${startDateISO} → ${endDateISO} (${leave.leaveType})`,
+      });
+      saveERPState(state);
+      broadcastEvent(tenantId, 'erp_updated', { type: 'leave_created', stationId });
+      res.status(201).json({ leave, workspace: buildWorkspaceSnapshot(tenantId, stationId) });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Erreur demande congé' });
+    }
+  });
+
+  app.patch('/api/v1/planning/leaves/:id', (req, res) => {
+    try {
+      const { tenantId, stationId, actorEmail, actorRole } = getContext(req);
+      if (actorRole === 'CASHIER') {
+        res.status(403).json({ error: 'Seul un manager ou gérant peut valider un congé.' });
+        return;
+      }
+      assertTenantActive(state, tenantId);
+      const leave = state.leaveRequests.find(
+        (lv) => lv.id === req.params.id && lv.tenantId === tenantId && lv.stationId === stationId
+      );
+      if (!leave) {
+        res.status(404).json({ error: 'Demande de congé introuvable.' });
+        return;
+      }
+
+      const { status } = req.body as { status: 'APPROUVE' | 'REFUSE' };
+      if (status !== 'APPROUVE' && status !== 'REFUSE') {
+        res.status(400).json({ error: 'Statut validation congé invalide.' });
+        return;
+      }
+
+      leave.status = status;
+      leave.reviewedBy = actorEmail;
+      if (status === 'APPROUVE') {
+        applyLeaveToWeeklyShifts(state, leave, actorEmail);
+      }
+
+      appendAuditLog(state, {
+        tenantId,
+        stationId,
+        actorEmail,
+        actorRole,
+        action: status === 'APPROUVE' ? 'LEAVE_APPROVED' : 'LEAVE_REFUSED',
+        details: `Demande ${leave.id} (${leave.startDateISO} → ${leave.endDateISO}) → ${status}`,
+      });
+      saveERPState(state);
+      broadcastEvent(tenantId, 'erp_updated', { type: 'leave_reviewed', stationId });
+      res.json({ leave, workspace: buildWorkspaceSnapshot(tenantId, stationId) });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Erreur validation congé' });
     }
   });
 
@@ -1192,6 +1799,109 @@ async function startServer() {
       res.json(payload);
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erreur stock' });
+    }
+  });
+
+  app.post('/api/v1/inventory/:id/consume', (req, res) => {
+    try {
+      const { tenantId, stationId, actorEmail, actorRole } = getContext(req);
+      const { plan } = assertTenantActive(state, tenantId);
+      if (!plan.entitlements.allowInventoryModule) {
+        res.status(403).json({ error: 'Module stocks non inclus dans votre abonnement.' });
+        return;
+      }
+
+      const item = state.inventory.find(
+        (i) => i.id === req.params.id && i.tenantId === tenantId && i.stationId === stationId
+      );
+      if (!item) {
+        res.status(404).json({ error: 'Produit introuvable dans cette station.' });
+        return;
+      }
+
+      const qtyUnits = Number(req.body.quantityUsed);
+      const reason = String(req.body.reason || 'Prélèvement atelier').trim();
+      if (!Number.isFinite(qtyUnits) || qtyUnits <= 0) {
+        res.status(400).json({ error: 'Quantité consommée invalide.' });
+        return;
+      }
+
+      const deductMilli = Math.round(qtyUnits * 1000);
+      const now = new Date().toISOString();
+      item.quantityMilli = Math.max(0, item.quantityMilli - deductMilli);
+      item.updatedAt = now;
+
+      state.inventoryConsumptions.push({
+        id: `cons-man-${Date.now()}`,
+        tenantId,
+        stationId,
+        ticketId: 'MANUAL',
+        inventoryItemId: item.id,
+        quantityMilliDeducted: deductMilli,
+        costFCFA: Math.round((deductMilli * item.unitCostFCFA) / 1000),
+        createdAt: now,
+      });
+
+      const isCritical = item.quantityMilli <= item.minThresholdMilli;
+      appendAuditLog(state, {
+        tenantId,
+        stationId,
+        actorEmail,
+        actorRole,
+        action: isCritical ? 'INVENTORY_CRITICAL_THRESHOLD' : 'INVENTORY_CONSUMED',
+        details: `${item.name} (-${qtyUnits} ${item.unit} · ${reason})${isCritical ? ' [SEUIL CRITIQUE]' : ''}`,
+      });
+
+      saveERPState(state);
+      broadcastEvent(tenantId, 'erp_updated', {
+        type: isCritical ? 'inventory_alert' : 'inventory_consumed',
+        stationId,
+        itemId: item.id,
+      });
+      res.json({ item, workspace: buildWorkspaceSnapshot(tenantId, stationId) });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Erreur sortie stock' });
+    }
+  });
+
+  app.patch('/api/v1/inventory/:id/threshold', (req, res) => {
+    try {
+      const { tenantId, stationId, actorEmail, actorRole } = getContext(req);
+      if (actorRole === 'CASHIER') {
+        res.status(403).json({ error: 'Permission insuffisante pour modifier un seuil critique.' });
+        return;
+      }
+      assertTenantActive(state, tenantId);
+      const item = state.inventory.find(
+        (i) => i.id === req.params.id && i.tenantId === tenantId && i.stationId === stationId
+      );
+      if (!item) {
+        res.status(404).json({ error: 'Produit introuvable dans cette station.' });
+        return;
+      }
+
+      const minThresholdUnits = Number(req.body.minThreshold);
+      if (!Number.isFinite(minThresholdUnits) || minThresholdUnits < 0) {
+        res.status(400).json({ error: 'Seuil critique invalide.' });
+        return;
+      }
+
+      item.minThresholdMilli = Math.round(minThresholdUnits * 1000);
+      item.updatedAt = new Date().toISOString();
+
+      appendAuditLog(state, {
+        tenantId,
+        stationId,
+        actorEmail,
+        actorRole,
+        action: 'INVENTORY_THRESHOLD_UPDATED',
+        details: `Seuil critique ${item.name} fixé à ${minThresholdUnits} ${item.unit}`,
+      });
+      saveERPState(state);
+      broadcastEvent(tenantId, 'erp_updated', { type: 'inventory_threshold_updated', stationId });
+      res.json({ item, workspace: buildWorkspaceSnapshot(tenantId, stationId) });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Erreur seuil stock' });
     }
   });
 
@@ -1628,9 +2338,16 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  const httpServer = http.createServer(app);
+
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        allowedHosts: true,
+        ws: { server: httpServer },
+        hmr: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -1642,7 +2359,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`WashFlow ERP v2.0 server running on http://0.0.0.0:${PORT}`);
   });
 }
