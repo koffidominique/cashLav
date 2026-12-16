@@ -344,7 +344,7 @@ export function LoginView({
           ? onboardingStep === 2 ? 'Créer mon espace' : 'Continuer'
           : view === 'reset-password'
             ? 'Enregistrer le nouveau mot de passe'
-            : 'Se connecter';
+            : 'Accéder à mon espace';
 
   const showPasswordFields = view === 'login' || view === 'signup' || view === 'reset-password';
   const showSubmit = view !== 'confirmation';
@@ -379,9 +379,9 @@ export function LoginView({
                 body: 'Confirmez votre adresse pour continuer la création de votre espace professionnel.',
               }
             : {
-                badge: 'Gestion professionnelle · Côte d’Ivoire',
-                title: 'Votre station, plus simple à piloter.',
-                body: 'Retrouvez les opérations, l’équipe et les indicateurs essentiels de votre activité au même endroit.',
+                badge: 'Stations de lavage · Côte d’Ivoire',
+                title: 'Votre station brille, votre gestion aussi.',
+                body: 'Retrouvez tickets, équipes et caisse au même endroit, et pilotez chaque journée en toute clarté.',
               };
 
   const statusContent = (
