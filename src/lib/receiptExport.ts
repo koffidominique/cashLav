@@ -1,4 +1,3 @@
-import { jsPDF } from 'jspdf';
 import {
   VEHICLE_CATEGORY_LABELS,
   type CashClosuresHistoryResponse,
@@ -193,13 +192,20 @@ function formatDateTimeFR(iso: string): string {
 }
 
 export function exportReceiptToPDF(data: ReceiptDocumentData, format: ReceiptFormat): string {
-  if (format === 'a4-pdf') {
-    return generateA4PDF(data);
-  }
-  return generateThermalPDF(data, format === 'thermal-58' ? 58 : 80);
+  // Déprécié côté bundle : passer par exportReceiptToPDFAsync pour un import
+  // dynamique de jsPDF. Conservé pour compatibilité d'appel.
+  throw new Error('Utilisez exportReceiptToPDFAsync (jsPDF est chargé dynamiquement).');
 }
 
-function generateThermalPDF(data: ReceiptDocumentData, widthMm: 58 | 80): string {
+export async function exportReceiptToPDFAsync(data: ReceiptDocumentData, format: ReceiptFormat): Promise<string> {
+  const { jsPDF } = await import('jspdf');
+  if (format === 'a4-pdf') {
+    return generateA4PDF(data, jsPDF);
+  }
+  return generateThermalPDF(data, format === 'thermal-58' ? 58 : 80, jsPDF);
+}
+
+function generateThermalPDF(data: ReceiptDocumentData, widthMm: 58 | 80, JSBlob: typeof import('jspdf').jsPDF): string {
   const marginX = widthMm === 58 ? 3.5 : 4.5;
   const contentW = widthMm - marginX * 2;
   const estimatedHeight =
@@ -207,7 +213,7 @@ function generateThermalPDF(data: ReceiptDocumentData, widthMm: 58 | 80): string
       ? 145 + (data.extraOptions.length > 0 ? 8 : 0) + (data.discountFCFA > 0 ? 6 : 0)
       : 165;
 
-  const doc = new jsPDF({
+  const doc = new JSBlob({
     orientation: 'portrait',
     unit: 'mm',
     format: [widthMm, estimatedHeight],
@@ -331,8 +337,8 @@ function generateThermalPDF(data: ReceiptDocumentData, widthMm: 58 | 80): string
   }
 }
 
-function generateA4PDF(data: ReceiptDocumentData): string {
-  const doc = new jsPDF({
+function generateA4PDF(data: ReceiptDocumentData, JSBlob: typeof import('jspdf').jsPDF): string {
+  const doc = new JSBlob({
     orientation: 'portrait',
     unit: 'mm',
     format: 'a4',
@@ -574,11 +580,12 @@ function generateA4PDF(data: ReceiptDocumentData): string {
   }
 }
 
-export function exportClosuresSummaryPDF(
+export async function exportClosuresSummaryPDF(
   summary: CashClosuresHistoryResponse,
   tenantName: string,
   scopeLabel: string
-): string {
+): Promise<string> {
+  const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({
     orientation: 'landscape',
     unit: 'mm',

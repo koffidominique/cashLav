@@ -28,7 +28,9 @@ Migrations locales : `001_init.sql` à `009_signup_starter_plan.sql`, à examine
 
 ### Rôle PostgreSQL et RLS
 
-Le backend utilise `SUPABASE_DB_URL` avec `database/sql`; le rôle configuré par ce secret n’est pas vérifiable depuis le dépôt. L’audit du projet a confirmé que `postgres` a `BYPASSRLS`, comme `service_role`; avec ces rôles, les politiques RLS ne sont pas une barrière pour l’API Go. À l’inverse, l’API ne propage pas encore `auth.jwt()` ou `app.tenant_id`/`app.station_id` dans chaque transaction : un rôle sans `BYPASSRLS` n’obtiendrait donc pas le périmètre attendu sans changement backend. Garder des filtres tenant/station explicites dans chaque requête et ne pas considérer la migration `008` comme une isolation complète de l’API avant d’avoir défini puis vérifié un rôle et un mécanisme de contexte adaptés.
+Le backend utilise `SUPABASE_DB_URL` avec `database/sql`. La migration `008` crée désormais un rôle dédié `erp_api LOGIN NOBYPASSRLS` : c'est ce rôle qui doit être utilisé dans `SUPABASE_DB_URL` (`postgres` et `service_role` ont `BYPASSRLS` et contournent RLS). Vérifier le rôle effectif : `SELECT current_user, rolbypassrls;` → `erp_api | f`.
+
+L'API propage maintenant le périmètre tenant/station : `FeatureHandler.beginTxWithScope()` pose `set_config('app.tenant_id', …, true)` / `set_config('app.station_id', …, true)` dans chaque transaction (les fonctions `erp_claim_tenant_id()`/`erp_claim_station_id` retombent dessus). Les filtres explicites `tenant_id`/`station_id` restent dans toutes les requêtes et ne doivent pas être retirés. Tests d'isolation : `internal/repository/isolation_test.go` et `supabase_repo_test.go` (inter-entreprises, inter-stations, utilisateurs sans claim de station, rôles multi-stations confinés à leur liste, RLS réellement activée par 008).
 
 ## Endpoints
 

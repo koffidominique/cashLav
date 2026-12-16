@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { motion } from 'framer-motion';
 import { CheckCircle2, FileDown, Printer, Receipt, X } from 'lucide-react';
 import {
-  exportReceiptToPDF,
+  exportReceiptToPDFAsync,
   formatFCFAPrint,
   type ReceiptDocumentData,
   type ReceiptFormat,
@@ -381,8 +381,7 @@ export const ReceiptExportModal: React.FC<ReceiptExportModalProps> = ({ receipt,
   };
 
   const handleDownloadPDF = () => {
-    const filename = exportReceiptToPDF(receipt, format);
-    setDownloadedFile(filename);
+    void exportReceiptToPDFAsync(receipt, format).then(setDownloadedFile);
   };
 
   const printPortal =

@@ -23,6 +23,25 @@ type FeatureHandler struct{ db *sql.DB }
 
 func NewFeatureHandler(db *sql.DB) *FeatureHandler { return &FeatureHandler{db: db} }
 
+// beginTxWithScope ouvre une transaction en y posant le contexte RLS
+// app.tenant_id / app.station_id (claims du JWT) via set_config(..., true).
+// Les politiques RLS (erp_claim_tenant_id/erp_claim_station_id) retombent sur
+// ces réglages quand auth.jwt() est absent, comme c'est le cas pour l'API Go.
+// Un rôle DB sans BYPASSRLS obtient ainsi le périmètre correct dans la
+// transaction ; les filtres explicites tenant/station dans les requêtes
+// restent la première barrière et ne doivent pas être retirés.
+func (h *FeatureHandler) beginTxWithScope(ctx context.Context, id auth.Identity) (*sql.Tx, error) {
+	tx, err := h.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	if _, err = tx.ExecContext(ctx, `SELECT set_config('app.tenant_id', $1, true), set_config('app.station_id', $2, true)`, id.TenantID, id.StationID); err != nil {
+		_ = tx.Rollback()
+		return nil, err
+	}
+	return tx, nil
+}
+
 func canManageTenantMembers(role string) bool {
 	return role == "OWNER" || role == "TENANT_ADMIN"
 }
@@ -89,6 +108,8 @@ func (h *FeatureHandler) RegisterRoutes(r chi.Router) {
 	r.Post("/wash-orders", h.CreateWashOrder)
 	r.Patch("/wash-orders/{id}", h.UpdateWashOrder)
 	r.Get("/subscription", h.GetSubscription)
+	r.Get("/analytics/overview", h.AnalyticsOverview)
+	r.Get("/events", h.AnalyticsEvents)
 	r.Post("/subscription/requests", h.CreateSubscriptionRequest)
 	r.Post("/subscription/renewal-requests", h.CreateSubscriptionRenewalRequest)
 	r.Post("/subscription/upgrade-requests", h.CreateSubscriptionUpgradeRequest)
@@ -215,8 +236,7 @@ func (h *FeatureHandler) Config(w http.ResponseWriter, r *http.Request) {
 		reply(w, 200, c)
 		return
 	}
-	if !id.Manager() {
-		fail(w, 403, errors.New("Permission insuffisante"))
+	if !h.requirePermission(w, id, PermSMSManage) {
 		return
 	}
 	var in struct {
@@ -486,7 +506,7 @@ func (h *FeatureHandler) OrderStatus(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &in) {
 		return
 	}
-	tx, err := h.db.BeginTx(r.Context(), nil)
+	tx, err := h.beginTxWithScope(r.Context(), id)
 	if err != nil {
 		fail(w, 500, err)
 		return
@@ -584,6 +604,7 @@ func (h *FeatureHandler) OrderStatus(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, err)
 		return
 	}
+	broker.Publish(tenant, AnalyticsEvent{Type: "ticket_status", TenantID: tenant, StationID: station, TicketID: t.ID})
 	reply(w, 200, map[string]any{"ticket": t, "smsLog": log})
 }
 
@@ -712,8 +733,7 @@ func (h *FeatureHandler) Rotate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !id.Manager() {
-		fail(w, 403, errors.New("Manager requis"))
+	if !h.requirePermission(w, id, PermPlanningManage) {
 		return
 	}
 	var in struct {
@@ -751,7 +771,7 @@ func (h *FeatureHandler) Rotate(w http.ResponseWriter, r *http.Request) {
 		staffList = append(staffList, s)
 	}
 	rows.Close()
-	tx, err := h.db.BeginTx(r.Context(), nil)
+	tx, err := h.beginTxWithScope(r.Context(), id)
 	if err != nil {
 		fail(w, 500, err)
 		return
@@ -906,8 +926,7 @@ func (h *FeatureHandler) Review(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !id.Manager() {
-		fail(w, 403, errors.New("Manager requis"))
+	if !h.requirePermission(w, id, PermPlanningManage) {
 		return
 	}
 	var in struct {
@@ -922,7 +941,7 @@ func (h *FeatureHandler) Review(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, errors.New("Statut invalide"))
 		return
 	}
-	tx, err := h.db.BeginTx(r.Context(), nil)
+	tx, err := h.beginTxWithScope(r.Context(), id)
 	if err != nil {
 		fail(w, 500, err)
 		return
@@ -971,8 +990,7 @@ func (h *FeatureHandler) Role(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !id.Manager() {
-		fail(w, 403, errors.New("Manager requis"))
+	if !h.requirePermission(w, id, PermWasherManage) {
 		return
 	}
 	var in struct {
@@ -1549,7 +1567,7 @@ func (h *FeatureHandler) CashOpen(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, err)
 		return
 	}
-	tx, err := h.db.BeginTx(r.Context(), nil)
+	tx, err := h.beginTxWithScope(r.Context(), id)
 	if err != nil {
 		fail(w, 500, err)
 		return
@@ -1622,7 +1640,7 @@ func (h *FeatureHandler) CashPayment(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, err)
 		return
 	}
-	tx, err := h.db.BeginTx(r.Context(), nil)
+	tx, err := h.beginTxWithScope(r.Context(), id)
 	if err != nil {
 		fail(w, 500, err)
 		return
@@ -1701,6 +1719,7 @@ func (h *FeatureHandler) CashPayment(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, err)
 		return
 	}
+	broker.Publish(tenant, AnalyticsEvent{Type: "cash_payment", TenantID: tenant, StationID: station, TicketID: t.ID})
 	reply(w, 200, resp)
 }
 
@@ -1713,6 +1732,9 @@ type CashRefundInput struct {
 func (h *FeatureHandler) CashRefund(w http.ResponseWriter, r *http.Request) {
 	id, tenant, station, ok := h.scope(w, r)
 	if !ok {
+		return
+	}
+	if !h.requirePermission(w, id, PermCashRefund) {
 		return
 	}
 	var in CashRefundInput
@@ -1739,7 +1761,7 @@ func (h *FeatureHandler) CashRefund(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, err)
 		return
 	}
-	tx, err := h.db.BeginTx(r.Context(), nil)
+	tx, err := h.beginTxWithScope(r.Context(), id)
 	if err != nil {
 		fail(w, 500, err)
 		return
@@ -1829,7 +1851,7 @@ func (h *FeatureHandler) CashExpense(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, err)
 		return
 	}
-	tx, err := h.db.BeginTx(r.Context(), nil)
+	tx, err := h.beginTxWithScope(r.Context(), id)
 	if err != nil {
 		fail(w, 500, err)
 		return
@@ -1904,7 +1926,7 @@ func (h *FeatureHandler) CashWasherPayouts(w http.ResponseWriter, r *http.Reques
 		fail(w, 500, err)
 		return
 	}
-	tx, err := h.db.BeginTx(r.Context(), nil)
+	tx, err := h.beginTxWithScope(r.Context(), id)
 	if err != nil {
 		fail(w, 500, err)
 		return
@@ -1974,7 +1996,7 @@ type CashCloseInput struct {
 }
 
 func (h *FeatureHandler) CashClose(w http.ResponseWriter, r *http.Request) {
-	_, tenant, station, ok := h.scope(w, r)
+	id, tenant, station, ok := h.scope(w, r)
 	if !ok {
 		return
 	}
@@ -1998,7 +2020,7 @@ func (h *FeatureHandler) CashClose(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, err)
 		return
 	}
-	tx, err := h.db.BeginTx(r.Context(), nil)
+	tx, err := h.beginTxWithScope(r.Context(), id)
 	if err != nil {
 		fail(w, 500, err)
 		return
@@ -2123,6 +2145,19 @@ func (h *FeatureHandler) CashClosuresHistory(w http.ResponseWriter, r *http.Requ
 	reply(w, 200, items)
 }
 
+// mirrorOrderSQL crée dans wash_orders l'enregistrement canonique du ticket
+// (client/véhicule/prestation reliés si déjà connus du CRM).
+const mirrorOrderSQL = `INSERT INTO wash_orders(
+		id,tenant_id,station_id,order_number,customer_id,vehicle_id,
+		license_plate,vehicle_model,category,service_id,service_name,
+		base_price_fcfa,options_price_fcfa,discount_fcfa,total_fcfa,status,bay_id,washer_id,created_at,started_at)
+	SELECT $1,$2,$3,$4,
+		(SELECT id FROM customers WHERE tenant_id=$2 AND UPPER(vehicle_plate)=UPPER($5) LIMIT 1),
+		(SELECT id FROM vehicles WHERE tenant_id=$2 AND UPPER(license_plate)=UPPER($5) LIMIT 1),
+		$5,$6,$7,
+		(SELECT id FROM services WHERE tenant_id=$2 AND name=$8 LIMIT 1),
+		$8,$9,0,$10,$10,$15,NULLIF($11,''),NULLIF($12,'')::uuid,$13,$14`
+
 type CreateOrderInput struct {
 	LicensePlate   string   `json:"licensePlate"`
 	VehicleModel   string   `json:"vehicleModel"`
@@ -2136,7 +2171,7 @@ type CreateOrderInput struct {
 }
 
 func (h *FeatureHandler) CreateOrder(w http.ResponseWriter, r *http.Request) {
-	_, tenant, station, ok := h.scope(w, r)
+	id, tenant, station, ok := h.scope(w, r)
 	if !ok {
 		return
 	}
@@ -2188,7 +2223,7 @@ func (h *FeatureHandler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tx, err := h.db.BeginTx(ctx, nil)
+	tx, err := h.beginTxWithScope(ctx, id)
 	if err != nil {
 		fail(w, 500, err)
 		return
@@ -2329,6 +2364,17 @@ func (h *FeatureHandler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Modèle métier unifié : chaque ticket opérationnel possède son enregistrement
+	// wash_orders (clients/véhicules/services). wash_tickets reste la table de
+	// pilotage temps réel de la station, wash_orders la vue canonique du backend.
+	orderNumber := "WO-" + strings.ToUpper(ticketID[:6])
+	_, err = tx.ExecContext(ctx, mirrorOrderSQL,
+		ticketID, tenant, station, orderNumber, in.LicensePlate, in.VehicleModel, string(cat), pkgName, basePrice, total, in.BayID, in.WasherID, now, startedAt, status)
+	if err != nil {
+		fail(w, 500, err)
+		return
+	}
+
 	responseMap := map[string]any{"workspace": h.buildWorkspaceOn(ctx, tx, tenant, station)}
 	if err := h.recordIdempotency(ctx, tx, tenant, idemKey, endpoint, responseMap); err != nil {
 		failIdempotency(w, err)
@@ -2338,6 +2384,7 @@ func (h *FeatureHandler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, err)
 		return
 	}
+	broker.Publish(tenant, AnalyticsEvent{Type: "order_created", TenantID: tenant, StationID: station})
 	reply(w, 201, responseMap)
 }
 
@@ -2551,6 +2598,9 @@ func (h *FeatureHandler) CreateStation(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !h.requirePermission(w, id, PermSettingsManage) {
+		return
+	}
 	if !canManageTenantMembers(id.Role) {
 		fail(w, 403, errors.New("La création d'une station est réservée au propriétaire"))
 		return
@@ -2571,7 +2621,7 @@ func (h *FeatureHandler) CreateStation(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
-	tx, err := h.db.BeginTx(ctx, nil)
+	tx, err := h.beginTxWithScope(ctx, id)
 	if err != nil {
 		fail(w, 500, err)
 		return
@@ -2670,6 +2720,9 @@ func (h *FeatureHandler) CreateWasher(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !h.requirePermission(w, id, PermWasherManage) {
+		return
+	}
 	ctx := r.Context()
 	var in CreateWasherInput
 	if !decodeBody(w, r, &in) {
@@ -2724,6 +2777,9 @@ func (h *FeatureHandler) InventoryRestock(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
+	if !h.requirePermission(w, id, PermInventoryManage) {
+		return
+	}
 	ctx := r.Context()
 	itemID := chi.URLParam(r, "id")
 	if itemID == "" {
@@ -2737,7 +2793,7 @@ func (h *FeatureHandler) InventoryRestock(w http.ResponseWriter, r *http.Request
 	if !decodeBody(w, r, &in) {
 		return
 	}
-	tx, err := h.db.BeginTx(ctx, nil)
+	tx, err := h.beginTxWithScope(ctx, id)
 	if err != nil {
 		fail(w, 500, err)
 		return
@@ -2770,8 +2826,11 @@ func (h *FeatureHandler) InventoryRestock(w http.ResponseWriter, r *http.Request
 }
 
 func (h *FeatureHandler) InventoryConsume(w http.ResponseWriter, r *http.Request) {
-	_, tenant, station, ok := h.scope(w, r)
+	id, tenant, station, ok := h.scope(w, r)
 	if !ok {
+		return
+	}
+	if !h.requirePermission(w, id, PermInventoryManage) {
 		return
 	}
 	ctx := r.Context()
@@ -2836,6 +2895,9 @@ func (h *FeatureHandler) SettingsCompany(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
+	if !h.requirePermission(w, id, PermSettingsManage) {
+		return
+	}
 	ctx := r.Context()
 	var in SettingsCompanyInput
 	if !decodeBody(w, r, &in) {
@@ -2849,7 +2911,7 @@ func (h *FeatureHandler) SettingsCompany(w http.ResponseWriter, r *http.Request)
 		fail(w, 403, errors.New("Seul l'administrateur de l'entreprise peut modifier ses informations"))
 		return
 	}
-	tx, err := h.db.BeginTx(ctx, nil)
+	tx, err := h.beginTxWithScope(ctx, id)
 	if err != nil {
 		fail(w, 500, err)
 		return
@@ -2887,6 +2949,9 @@ func (h *FeatureHandler) SettingsCompany(w http.ResponseWriter, r *http.Request)
 func (h *FeatureHandler) SettingsCreateBay(w http.ResponseWriter, r *http.Request) {
 	id, tenant, station, ok := h.scope(w, r)
 	if !ok {
+		return
+	}
+	if !h.requirePermission(w, id, PermSettingsManage) {
 		return
 	}
 	ctx := r.Context()
@@ -2956,6 +3021,9 @@ func (h *FeatureHandler) SettingsTariffs(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
+	if !h.requirePermission(w, id, PermCatalogManage) {
+		return
+	}
 	if id.Role != "TENANT_ADMIN" && id.Role != "OWNER" {
 		fail(w, 403, errors.New("La publication des tarifs est réservée à l'administrateur de l'entreprise"))
 		return
@@ -2972,7 +3040,7 @@ func (h *FeatureHandler) SettingsTariffs(w http.ResponseWriter, r *http.Request)
 		fail(w, 400, errors.New("Aucune formule tarifaire fournie"))
 		return
 	}
-	tx, err := h.db.BeginTx(r.Context(), nil)
+	tx, err := h.beginTxWithScope(r.Context(), id)
 	if err != nil {
 		fail(w, 500, err)
 		return
@@ -3034,7 +3102,7 @@ func (h *FeatureHandler) ResetDemo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	tx, err := h.db.BeginTx(ctx, nil)
+	tx, err := h.beginTxWithScope(ctx, id)
 	if err != nil {
 		fail(w, 500, err)
 		return
@@ -3251,7 +3319,7 @@ func (h *FeatureHandler) CreateTenantAdmin(w http.ResponseWriter, r *http.Reques
 		fail(w, 400, errors.New("Tous les champs requis"))
 		return
 	}
-	tx, err := h.db.BeginTx(ctx, nil)
+	tx, err := h.beginTxWithScope(ctx, id)
 	if err != nil {
 		fail(w, 500, err)
 		return
@@ -3380,7 +3448,7 @@ func (h *FeatureHandler) RecordSubscriptionPayment(w http.ResponseWriter, r *htt
 		fail(w, 500, err)
 		return
 	}
-	tx, err := h.db.BeginTx(ctx, nil)
+	tx, err := h.beginTxWithScope(ctx, id)
 	if err != nil {
 		fail(w, 500, err)
 		return
@@ -3484,7 +3552,7 @@ func (h *FeatureHandler) CreateMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tx, err := h.db.BeginTx(r.Context(), nil)
+	tx, err := h.beginTxWithScope(r.Context(), id)
 	if err != nil {
 		fail(w, 500, err)
 		return
@@ -3620,7 +3688,7 @@ func (h *FeatureHandler) UpdateMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tx, err := h.db.BeginTx(r.Context(), nil)
+	tx, err := h.beginTxWithScope(r.Context(), id)
 	if err != nil {
 		fail(w, 500, err)
 		return
@@ -3750,7 +3818,7 @@ func (h *FeatureHandler) UpdateMemberPermissions(w http.ResponseWriter, r *http.
 	if !decodeBody(w, r, &in) {
 		return
 	}
-	tx, err := h.db.BeginTx(ctx, nil)
+	tx, err := h.beginTxWithScope(ctx, id)
 	if err != nil {
 		fail(w, 500, err)
 		return
@@ -4747,7 +4815,7 @@ func (h *FeatureHandler) AdminApproveSubscriptionRequest(w http.ResponseWriter, 
 		fail(w, 400, errors.New("ID demande requis"))
 		return
 	}
-	tx, err := h.db.BeginTx(ctx, nil)
+	tx, err := h.beginTxWithScope(ctx, id)
 	if err != nil {
 		fail(w, 500, err)
 		return
@@ -4779,6 +4847,7 @@ func (h *FeatureHandler) AdminApproveSubscriptionRequest(w http.ResponseWriter, 
 		fail(w, 500, err)
 		return
 	}
+	broker.Publish(tenantID, AnalyticsEvent{Type: "subscription_approved", TenantID: tenantID})
 	_ = id
 	reply(w, 200, map[string]any{"ok": true})
 }

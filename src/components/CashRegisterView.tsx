@@ -19,7 +19,7 @@ import { generateIdempotencyKey, type SessionContext } from '../lib/api.ts';
 import {
   buildClosureReceiptData,
   buildWashReceiptData,
-  exportReceiptToPDF,
+  exportReceiptToPDFAsync,
   type ReceiptDocumentData,
 } from '../lib/receiptExport.ts';
 import {
@@ -1045,7 +1045,7 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({
                             whileHover={{ scale: 1.04 }}
                             whileTap={BUTTON_TAP}
                             type="button"
-                            onClick={() => exportReceiptToPDF(receiptDoc, 'a4-pdf')}
+                            onClick={() => void exportReceiptToPDFAsync(receiptDoc, 'a4-pdf')}
                             className="min-h-[34px] px-2.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-1 cursor-pointer"
                           >
                             <FileDown className="w-3.5 h-3.5" />

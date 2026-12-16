@@ -418,3 +418,107 @@ test('Clôtures passées: Filtrage par date, écart caisse, réconciliation gran
   assert.equal(csv.includes(String(allClosed.totals.totalCashInFCFA)), true);
 });
 
+
+// ============================================================
+// Mobile First — directive non négociable
+// ============================================================
+
+import { readFileSync, existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+
+const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
+const readSrc = (p: string) => readFileSync(join(repoRoot, p), 'utf8');
+
+test('Mobile First: navigation inférieure fixe, sombre par défaut et 320px sans débordement', () => {
+  const appTsx = readSrc('src/App.tsx');
+  const navTsx = readSrc('src/components/MobileBottomNav.tsx');
+  const css = readSrc('src/index.css');
+  const html = readSrc('index.html');
+
+  // Navigation inférieure dédiée au mobile, rendue uniquement en mobile
+  assert.ok(existsSync(join(repoRoot, 'src/components/MobileBottomNav.tsx')), 'MobileBottomNav doit exister');
+  assert.ok(/isMobile && \(\s*<MobileBottomNav/.test(appTsx.replace(/\n/g, ' ')), 'La nav inférieure doit être rendue conditionnellement en mobile');
+  assert.ok(navTsx.includes('fixed bottom-0'), 'La nav mobile doit être fixée en bas');
+  assert.ok(navTsx.includes('pb-safe'), 'La nav mobile doit respecter la safe-area iOS (home indicator)');
+  assert.ok(navTsx.includes('min-h-[44px]'), 'Chaque onglet mobile doit atteindre 44px (cible tactile)');
+
+  // Contenu principal dégagé de la nav fixe sur mobile uniquement
+  assert.ok(css.includes('pb-mobile-nav-safe'), 'CSS: espace réservé à la nav inférieure');
+  assert.ok(css.includes('@media (max-width: 1023px)'), 'CSS: réserve nav mobile uniquement < 1024px');
+  assert.ok(css.includes('safe-area-inset-bottom'), 'CSS: safe-area iOS exploitée');
+
+  // Pas de débordement horizontal à 320px
+  assert.ok(css.includes('overflow-x: hidden'), 'CSS: aucun débordement horizontal');
+
+  // Sombre par défaut (fallback sombre si aucune préférence enregistrée)
+  assert.ok(/saved \? saved === 'dark' : true/.test(appTsx), 'Le thème sombre doit être le défaut');
+
+  // Vues mobiles dédiées et flow mobile de création de commande
+  for (const c of ['MobileDashboardView', 'MobileCashRegister', 'MobilePlanningView', 'MobileNewTicketFlow']) {
+    assert.ok(appTsx.includes(c), `${c} doit être câblé dans App.tsx`);
+    assert.ok(existsSync(join(repoRoot, `src/components/${c}.tsx`)), `${c}.tsx doit exister`);
+  }
+
+  // Meta viewport present (base 320px + PWA)
+  assert.ok(html.includes('width=device-width, initial-scale=1'), 'index.html: meta viewport requis');
+});
+
+// ============================================================
+// P2 — Responsive mobile : planning mobile sans état statique
+// ============================================================
+
+test('Responsive: la vue planning mobile rend les missions réelles (aucun état statique)', () => {
+  const planning = readSrc('src/components/MobilePlanningView.tsx');
+
+  // Les missions proviennent des données du workspace (tickets affectés), pas d'un placeholder constant
+  assert.ok(planning.includes('workspace.tickets.filter'), 'Les missions du jour doivent être dérivées de workspace.tickets');
+  assert.ok(planning.includes('missions.length === 0'), 'Un état vide conditionnel doit exister');
+  assert.ok(!/Aucune mission planifiée aujourd’hui/.test(planning), 'Le libellé statique historique doit avoir disparu');
+
+  // Le pointage réel (shifts du jour) est également exploité
+  assert.ok(planning.includes('weeklyShifts.filter'), 'Le pointage weeklyShifts doit être affiché');
+
+  // Cibles tactiles 44px et labels français présents
+  assert.ok(planning.includes('px-3.5'), 'Cartes missions avec padding tactile');
+
+  // Aucun débordement horizontal: pas de largeur fixe > 320px dans le composant
+  assert.ok(!/w-\[\d{3,}px\]/.test(planning), 'Aucune largeur fixe dépassant 320px');
+
+  // La nav mobile limite déjà l'overflow au niveau app (test précédent) ; on
+  // confirme que le planning n'introduit pas de tableau large non scrollable.
+  assert.ok(!planning.includes('<table'), 'Pas de tableau desktop dans la vue mobile');
+});
+
+// ============================================================
+// P3 — Données locales sensibles : TTL cache + purge file offline
+// ============================================================
+
+test('Confidentialité: cache workspace TTL 24h et purge à la déconnexion', () => {
+  const api = readSrc('src/lib/api.ts');
+  const auth = readSrc('src/lib/auth.ts');
+
+  // TTL explicite de 24 h sur le cache workspace
+  assert.ok(api.includes('CACHE_TTL_MS'), 'TTL du cache doit être déclaré');
+  assert.ok(/24 \* 60 \* 60 \* 1000/.test(api), 'TTL = 24 h');
+  assert.ok(api.includes('storedAt'), 'Horodatage de conservation requis');
+  assert.ok(api.includes('clearWorkspaceCache'), 'Fonction de purge globale du cache');
+
+  // Déconnexion = purge par préfixe (couvre tous les comptes/entreprises)
+  assert.ok(
+    /startsWith\('washflow_workspace_cache_v2_'\)/.test(auth),
+    'clearAuth doit purger tout le cache workspace par préfixe'
+  );
+});
+
+test('Confidentialité: la file hors ligne purge SYNCED (24h) et CONFLICT (7j)', () => {
+  const q = readSrc('src/lib/offlineCashQueue.ts');
+  assert.ok(/SYNCED_TTL_MS = 24 \* 60 \* 60 \* 1000/.test(q), 'TTL SYNCED = 24 h');
+  assert.ok(/CONFLICT_TTL_MS = 7 \* 24 \* 60 \* 60 \* 1000/.test(q), 'TTL CONFLICT = 7 jours');
+  assert.ok(q.includes('purgeExpiredOfflineItems'), 'Purge automatique à la lecture');
+  // La lecture de la file déclenche la purge
+  assert.ok(
+    /listOfflineCashQueue[\s\S]*?await purgeExpiredOfflineItems\(\)/.test(q),
+    'listOfflineCashQueue doit purger avant de lister'
+  );
+});

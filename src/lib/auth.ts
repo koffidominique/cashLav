@@ -111,16 +111,17 @@ export function saveAuth(session: AuthSession): void {
 }
 
 export function clearAuth(): void {
-  const current = storedAuth();
   try {
     sessionStorage.removeItem(KEY);
   } catch {
     // Ignore storage failures during sign-out.
   }
-  if (!current?.email) return;
   try {
+    // Purge complète du cache workspace (données clients/montants) : la clé
+    // est suffixée par e-mail, mais on purge par préfixe pour couvrir aussi
+    // les snapshots créés avant l'ajout du suffixe ou sur un autre compte.
     for (const key of Object.keys(localStorage)) {
-      if (key.startsWith('washflow_workspace_cache_v2_') && key.endsWith(`_secure_${current.email}`)) {
+      if (key.startsWith('washflow_workspace_cache_v2_')) {
         localStorage.removeItem(key);
       }
     }

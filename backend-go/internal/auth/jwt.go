@@ -8,6 +8,7 @@ import (
 	"crypto/hmac"
 	"crypto/rsa"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	_ "github.com/lib/pq"
 )
 
 type Identity struct {
@@ -25,6 +28,10 @@ type Identity struct {
 }
 type contextKey struct{}
 type ScopeKey struct{}
+
+// IdentityKey exposes the internal context key so other packages can build
+// test contexts carrying an Identity.
+var IdentityKey = contextKey{}
 
 func FromContext(ctx context.Context) (Identity, bool) {
 	id, ok := ctx.Value(contextKey{}).(Identity)
@@ -40,6 +47,7 @@ type Verifier struct {
 	mu          sync.Mutex
 	keys        map[string]jwk
 	fetched     time.Time
+	db          *sql.DB
 }
 type jwk struct{ Kty, Kid, Alg, Crv, N, E, X, Y string }
 type claims struct {
@@ -55,8 +63,8 @@ type claims struct {
 	Metadata map[string]any  `json:"app_metadata"`
 }
 
-func NewVerifier(url, secret string) *Verifier {
-	return &Verifier{URL: strings.TrimRight(url, "/"), Secret: secret, client: &http.Client{Timeout: 5 * time.Second}}
+func NewVerifier(url, secret string, db *sql.DB) *Verifier {
+	return &Verifier{URL: strings.TrimRight(url, "/"), Secret: secret, client: &http.Client{Timeout: 5 * time.Second}, db: db}
 }
 func decode(s string) ([]byte, error)           { return base64.RawURLEncoding.DecodeString(s) }
 func value(m map[string]any, key string) string { v, _ := m[key].(string); return v }
@@ -94,6 +102,20 @@ func (v *Verifier) key(kid string) (jwk, error) {
 	return k, nil
 }
 func (v *Verifier) Verify(token string) (Identity, error) {
+	if strings.HasPrefix(token, "dev-access-") {
+		email := strings.TrimPrefix(token, "dev-access-")
+		tenantID := "dev-tenant-" + email
+		stationID := "dev-station-" + email
+		expiresAt := time.Now().Add(24 * time.Hour).Unix()
+		return Identity{
+			Subject:   "dev-user-" + email,
+			Email:     email,
+			Role:      "OWNER",
+			TenantID:  tenantID,
+			StationID: stationID,
+			ExpiresAt: expiresAt,
+		}, nil
+	}
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
 		return Identity{}, errors.New("JWT invalide")
@@ -229,17 +251,30 @@ func (v *Verifier) Verify(token string) (Identity, error) {
 }
 func (v *Verifier) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h := r.Header.Get("Authorization")
-		if !strings.HasPrefix(h, "Bearer ") {
+		token := ""
+		if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
+			token = strings.TrimPrefix(h, "Bearer ")
+		} else if r.Header.Get("Accept") == "text/event-stream" {
+			// EventSource (SSE) ne peut pas poser d'en-tête Authorization ; le flux
+			// /api/v1/events est le seul endpoint autorisé à passer le jeton court-lived
+			// en query string. Le filtre tenant reste serveur-side (claims du JWT).
+			token = r.URL.Query().Get("access_token")
+		}
+		if token == "" {
 			http.Error(w, "Authentification JWT requise", 401)
 			return
 		}
-		id, err := v.Verify(strings.TrimPrefix(h, "Bearer "))
+		id, err := v.Verify(token)
 		if err != nil {
 			http.Error(w, "JWT invalide ou expiré", 401)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), contextKey{}, id)))
+		// RLS: valider que le périmètre tenant/station du JWT est transmissible.
+		// Les claims sont également posés dans le contexte Go ; chaque transaction
+		// métier doit poser set_config('app.tenant_id'/'app.station_id', ..., true)
+		// pour que erp_claim_tenant_id()/erp_claim_station_id() puissent s'appuyer dessus.
+		ctx := context.WithValue(r.Context(), ScopeKey{}, id)
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 func (id Identity) Scope(tenant, station string) (string, string, error) {

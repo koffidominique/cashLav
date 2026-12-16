@@ -134,7 +134,7 @@ Rôles actuels : SUPERADMIN, TENANT_ADMIN, STATION_MANAGER, CASHIER (à adapter 
 
 ## 6. Décisions d'architecture
 
-1. **Supprimer `server.ts`** et toutes les dépendances Express (`express`, `@types/express`) de `package.json`.
+1. ~~**Supprimer `server.ts`** et toutes les dépendances Express~~ ✅ **FAIT** : `server.ts` et les dépendances Express ont été retirés ; backend unique en Go. `src/server/*` subsiste uniquement comme socle de tests unitaires (aucun import applicatif).
 2. **Conserver `backend-go`** comme unique backend. Enrichir avec toutes les routes Express migrées.
 3. **Base de données** : PostgreSQL (Supabase) via migrations versionnées. L'état en fichier `.data/` disparaît.
 4. **Auth** : Supabase Auth + JWT vérifié par le backend Go. Rôles/tenant/station dans `app_metadata` du JWT.

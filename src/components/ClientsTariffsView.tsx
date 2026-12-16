@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Lock, Search } from 'lucide-react';
 import { EASE_OUT_EXPO } from '../lib/motion.ts';
+import type { SessionContext } from '../lib/api.ts';
+import { CrmDirectoryPanel } from './CrmDirectoryPanel.tsx';
 import {
   formatFCFA,
   VEHICLE_CATEGORY_LABELS,
@@ -11,11 +13,12 @@ import {
 
 interface ClientsTariffsViewProps {
   workspace: WorkspaceSnapshot;
+  sessionCtx?: SessionContext;
 }
 
 const CATEGORIES: VehicleCategory[] = ['BERLINE', 'SUV_4X4', 'PICKUP', 'MOTO', 'MINICAR'];
 
-export const ClientsTariffsView: React.FC<ClientsTariffsViewProps> = ({ workspace }) => {
+export const ClientsTariffsView: React.FC<ClientsTariffsViewProps> = ({ workspace, sessionCtx }) => {
   const [query, setQuery] = useState('');
   const loyaltyEnabled = workspace.plan.entitlements.allowLoyaltyCRM;
 
@@ -33,6 +36,11 @@ export const ClientsTariffsView: React.FC<ClientsTariffsViewProps> = ({ workspac
 
   return (
     <div className="space-y-6">
+      {/* CRM métier canonique (customers / vehicles) — API Go */}
+      {sessionCtx && loyaltyEnabled && (
+        <CrmDirectoryPanel sessionCtx={sessionCtx} canEdit={loyaltyEnabled} />
+      )}
+
       {/* Loyalty Directory */}
       <motion.section
         initial={{ opacity: 0, y: 12 }}

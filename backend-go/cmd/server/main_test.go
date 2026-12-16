@@ -10,7 +10,7 @@ import (
 )
 
 func TestHealthReadinessAndProtectedRoutes(t *testing.T) {
-	router := buildRouter(nil, auth.NewVerifier("", ""))
+	router := buildRouter(nil, auth.NewVerifier("", "", nil))
 	health := httptest.NewRecorder()
 	router.ServeHTTP(health, httptest.NewRequest(http.MethodGet, "/health", nil))
 	if health.Code != 200 {

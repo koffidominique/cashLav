@@ -18,6 +18,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { useOnlineStatus } from '../hooks/useOnlineStatus.ts';
+import type { SessionContext } from '../lib/api.ts';
 import type { ReceiptFormat } from '../lib/receiptExport.ts';
 import {
   BUTTON_HOVER,
@@ -26,9 +27,12 @@ import {
   SPRING_SNAPPY,
 } from '../lib/motion.ts';
 import { SmsGatewaySettingsPanel } from './SmsGatewaySettingsPanel.tsx';
+import { RBACPanel } from './RBACPanel.tsx';
+import { CatalogPanel } from './CatalogPanel.tsx';
 import {
   formatFCFA,
   VEHICLE_CATEGORY_LABELS,
+  type PlanCode,
   type SmsGatewayProvider,
   type SmsMessageLog,
   type UserRole,
@@ -36,7 +40,9 @@ import {
   type WorkspaceSnapshot,
 } from '../types/erp.ts';
 
-type SettingsSection = 'company' | 'bays' | 'tariffs' | 'sms' | 'preferences';
+type SettingsSection = 'company' | 'bays' | 'tariffs' | 'catalog' | 'sms' | 'preferences';
+
+type SubscriptionAction = 'new' | 'renew' | 'upgrade';
 
 interface SettingsViewProps {
   workspace: WorkspaceSnapshot;
@@ -86,6 +92,11 @@ interface SettingsViewProps {
     triggerType?: 'MANUAL_RESEND' | 'GATEWAY_TEST';
   }) => Promise<SmsMessageLog>;
   onResetDemo: () => Promise<void>;
+  sessionCtx: SessionContext;
+  onSubmitSubscriptionRequest: (
+    action: SubscriptionAction,
+    payload: { planCode: PlanCode; amountFCFA: number; periodLabel: string; reference: string }
+  ) => Promise<void>;
 }
 
 const CATEGORIES: VehicleCategory[] = ['BERLINE', 'SUV_4X4', 'PICKUP', 'MOTO', 'MINICAR'];
@@ -99,6 +110,7 @@ const SECTIONS: Array<{
   { id: 'company', label: 'Entreprise & Station', icon: Building2 },
   { id: 'bays', label: 'Postes & Baies', icon: CarFront },
   { id: 'tariffs', label: 'Tarifs & Commissions', icon: Tag },
+  { id: 'catalog', label: 'Catalogue métier', icon: Database },
   { id: 'sms', label: 'Passerelle SMS CI', icon: MessageSquare },
   { id: 'preferences', label: 'PWA & Préférences', icon: SlidersHorizontal },
 ];
@@ -121,6 +133,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onSaveSmsConfig,
   onSendSms,
   onResetDemo,
+  sessionCtx,
+  onSubmitSubscriptionRequest,
 }) => {
   const isOnline = useOnlineStatus();
   const activeStation =
@@ -172,6 +186,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     return saved === 'thermal-58' || saved === 'a4-pdf' ? saved : 'thermal-80';
   });
   const [confirmReset, setConfirmReset] = useState(false);
+
+  // Abonnement : demande initiale, renouvellement ou changement d'offre.
+  const [subOpen, setSubOpen] = useState(false);
+  const [subAction, setSubAction] = useState<SubscriptionAction>('new');
+  const [subPlan, setSubPlan] = useState<PlanCode>(workspace.plan.code);
+  const [subPeriod, setSubPeriod] = useState('1 mois');
+  const [subAmount, setSubAmount] = useState(workspace.plan.monthlyPriceFCFA);
+  const [subRef, setSubRef] = useState('');
 
   // Sync local form fields when switching station or tenant
   useEffect(() => {
@@ -334,6 +356,37 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setFeedback('Environnement réinitialisé aux valeurs de démonstration.');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Erreur réinitialisation');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const SUB_ACTION_LABELS: Record<SubscriptionAction, string> = {
+    new: 'Demande d\u2019abonnement',
+    renew: 'Renouvellement',
+    upgrade: 'Changement d\u2019offre',
+  };
+
+  const handleSubscriptionRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isOnline) return;
+    setBusy(true);
+    setFeedback('');
+    setErrorMsg('');
+    try {
+      await onSubmitSubscriptionRequest(subAction, {
+        planCode: subPlan,
+        amountFCFA: subAmount,
+        periodLabel: subPeriod,
+        reference: subRef.trim(),
+      });
+      setSubRef('');
+      setSubOpen(false);
+      setFeedback(
+        `${SUB_ACTION_LABELS[subAction]} transmise au SuperAdmin : en attente d\u2019approbation.`
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Erreur demande d\u2019abonnement');
     } finally {
       setBusy(false);
     }
@@ -571,6 +624,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </form>
 
+          <div className="lg:col-span-12">
+            <RBACPanel sessionCtx={sessionCtx} isOwner={canEditTenantAndTariffs} />
+          </div>
+
           <section className="lg:col-span-4 rounded-2xl bg-white dark:bg-[#131A26] erp-surface p-5 sm:p-6 space-y-4">
             <div className="flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-cyan-500" />
@@ -634,6 +691,97 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </span>
               </div>
             </div>
+            {!subOpen ? (
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={!isOnline || !canEditTenantAndTariffs}
+                  onClick={() => {
+                    setSubAction('renew');
+                    setSubPlan(workspace.plan.code);
+                    setSubAmount(workspace.plan.monthlyPriceFCFA);
+                    setSubOpen(true);
+                  }}
+                  className="flex-1 min-h-[42px] rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:opacity-45 text-slate-950 text-xs font-semibold erp-cta-cyan cursor-pointer"
+                >
+                  Demander un renouvellement
+                </button>
+                <button
+                  type="button"
+                  disabled={!isOnline || !canEditTenantAndTariffs}
+                  onClick={() => {
+                    setSubAction('upgrade');
+                    setSubOpen(true);
+                  }}
+                  className="flex-1 min-h-[42px] rounded-xl bg-white dark:bg-[#0B0F17] erp-surface-sub hover:bg-slate-100 disabled:opacity-45 text-slate-700 dark:text-slate-200 text-xs font-semibold cursor-pointer"
+                >
+                  Changer d’offre
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleSubscriptionRequest} className="space-y-2.5 pt-1">
+                <div className="text-xs font-semibold text-slate-900 dark:text-white">
+                  {SUB_ACTION_LABELS[subAction]} — paiement espèces / virement agence
+                </div>
+                <select
+                  value={subPlan}
+                  onChange={(e) => {
+                    const code = e.target.value as PlanCode;
+                    setSubPlan(code);
+                    if (code === workspace.plan.code) setSubAmount(workspace.plan.monthlyPriceFCFA);
+                  }}
+                  className="w-full min-h-[42px] rounded-xl bg-slate-50 dark:bg-[#0B0F17] erp-surface-sub px-3 text-xs text-slate-900 dark:text-white"
+                >
+                  <option value="STARTER">STARTER</option>
+                  <option value="PRO">PRO</option>
+                </select>
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="number"
+                    min={1000}
+                    step={1000}
+                    value={subAmount}
+                    onChange={(e) => setSubAmount(Math.max(0, Math.round(Number(e.target.value))))}
+                    className="min-h-[42px] rounded-xl bg-slate-50 dark:bg-[#0B0F17] erp-surface-sub px-3 text-sm font-mono tabular-nums text-slate-900 dark:text-white"
+                    required
+                  />
+                  <input
+                    type="text"
+                    value={subPeriod}
+                    onChange={(e) => setSubPeriod(e.target.value)}
+                    placeholder="Période (ex: 1 mois)"
+                    className="min-h-[42px] rounded-xl bg-slate-50 dark:bg-[#0B0F17] erp-surface-sub px-3 text-xs text-slate-900 dark:text-white"
+                    required
+                  />
+                </div>
+                <input
+                  type="text"
+                  value={subRef}
+                  onChange={(e) => setSubRef(e.target.value)}
+                  placeholder="Référence bordereau / reçu"
+                  className="w-full min-h-[42px] rounded-xl bg-slate-50 dark:bg-[#0B0F17] erp-surface-sub px-3 text-xs font-mono text-slate-900 dark:text-white"
+                  required
+                />
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSubOpen(false)}
+                    className="flex-1 min-h-[42px] rounded-xl bg-white dark:bg-[#0B0F17] erp-surface-sub text-slate-600 dark:text-slate-300 text-xs font-semibold cursor-pointer"
+                  >
+                    Annuler
+                  </button>
+                  <motion.button
+                    whileHover={BUTTON_HOVER}
+                    whileTap={BUTTON_TAP}
+                    type="submit"
+                    disabled={busy || !isOnline}
+                    className="flex-1 min-h-[42px] rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:opacity-45 text-slate-950 text-xs font-semibold erp-cta-cyan cursor-pointer"
+                  >
+                    Transmettre au SuperAdmin
+                  </motion.button>
+                </div>
+              </form>
+            )}
           </section>
         </motion.div>
       )}
@@ -1116,6 +1264,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       )}
 
       {/* SECTION 5: CÔTE D'IVOIRE SMS GATEWAY */}
+      {section === 'catalog' && (
+        <CatalogPanel sessionCtx={sessionCtx} canEdit={canEditTenantAndTariffs} />
+      )}
+
       {section === 'sms' && (
         <SmsGatewaySettingsPanel
           workspace={workspace}

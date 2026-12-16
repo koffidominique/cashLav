@@ -29,6 +29,19 @@ const DB_VERSION = 1;
 const STORE_NAME = 'cash_payments_queue';
 const FALLBACK_LS_KEY = 'ivoirewash_offline_cash_queue_fallback_v1';
 export const OFFLINE_QUEUE_EVENT = 'ivoirewash:offline-queue-changed';
+// Conservation minimale : les données de la file contiennent des informations
+// client (nom, plaque, montants). Les entrées synchronisées sont purgées après
+// 24 h, les conflits non résolus après 7 jours (30 jours au total max).
+const SYNCED_TTL_MS = 24 * 60 * 60 * 1000;
+const CONFLICT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+function isExpired(item: OfflineCashQueueItem, now = Date.now()): boolean {
+  const ref = item.syncedAt ?? item.createdAt;
+  const age = now - new Date(ref).getTime();
+  if (item.status === 'SYNCED') return age > SYNCED_TTL_MS;
+  if (item.status === 'CONFLICT') return age > CONFLICT_TTL_MS;
+  return false;
+}
 
 let memoryFallback: OfflineCashQueueItem[] = [];
 let activeSyncPromise: Promise<{ synced: number; conflicts: number; remaining: number }> | null =
@@ -150,9 +163,23 @@ async function idbDelete(idempotencyKey: string): Promise<void> {
 }
 
 export async function listOfflineCashQueue(tenantId?: string): Promise<OfflineCashQueueItem[]> {
+  await purgeExpiredOfflineItems();
   const all = await idbGetAll();
   const filtered = tenantId ? all.filter((item) => item.tenantId === tenantId) : all;
   return filtered.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+/** Purge silencieuse des entrées expirées (SYNCED > 24 h, CONFLICT > 7 j). */
+export async function purgeExpiredOfflineItems(): Promise<number> {
+  const all = await idbGetAll();
+  const expired = all.filter((item) => isExpired(item));
+  for (const item of expired) {
+    await idbDelete(item.idempotencyKey);
+  }
+  if (expired.length > 0) {
+    emitQueueChanged();
+  }
+  return expired.length;
 }
 
 export async function enqueueOfflineCashPayment(input: {

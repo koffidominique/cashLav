@@ -80,7 +80,7 @@ func (c readinessTestConnector) Driver() driver.Driver {
 }
 
 func TestNewAuthHandlerDefaultsToSupabaseAndFailsClosedWithoutConfiguration(t *testing.T) {
-	handler := NewAuthHandler(NewVerifier("", ""), "", "")
+	handler := NewAuthHandler(NewVerifier("", "", nil), "", "")
 	response := httptest.NewRecorder()
 	handler.Config(response, httptest.NewRequest(http.MethodGet, "/api/v1/auth/config", nil))
 	var config ConfigResponse
@@ -92,26 +92,29 @@ func TestNewAuthHandlerDefaultsToSupabaseAndFailsClosedWithoutConfiguration(t *t
 	}
 }
 
-func TestAuthConfigReportsSignupReadinessFromSchemaAndStarterPlan(t *testing.T) {
+func TestAuthConfigReportsSignupReadinessFromSupabaseAuthConfig(t *testing.T) {
 	tests := []struct {
-		name          string
-		schemaReady   bool
-		starterExists bool
-		wantReady     bool
+		name       string
+		url        string
+		anonKey    string
+		redirect   string
+		wantReady  bool
 	}{
-		{name: "complete schema and starter plan", schemaReady: true, starterExists: true, wantReady: true},
-		{name: "missing required schema", schemaReady: false, starterExists: true, wantReady: false},
-		{name: "missing starter plan", schemaReady: true, starterExists: false, wantReady: false},
+		{name: "complete auth config", url: "https://supabase.example.test", anonKey: "public-test-key", redirect: "https://app.example.test/auth/callback", wantReady: true},
+		{name: "missing supabase url", url: "", anonKey: "public-test-key", redirect: "https://app.example.test/auth/callback", wantReady: false},
+		{name: "missing anon key", url: "https://supabase.example.test", anonKey: "", redirect: "https://app.example.test/auth/callback", wantReady: false},
+		{name: "missing redirect url", url: "https://supabase.example.test", anonKey: "public-test-key", redirect: "", wantReady: false},
+		{name: "invalid redirect url", url: "https://supabase.example.test", anonKey: "public-test-key", redirect: "not-a-url", wantReady: false},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			handler := NewAuthHandlerWithConfig(
-				NewVerifier("", ""),
-				"https://supabase.example.test",
-				"public-test-key",
-				readinessTestDBWithReadiness(t, test.schemaReady, test.starterExists),
+				NewVerifier("", "", nil),
+				test.url,
+				test.anonKey,
+				readinessTestDB(t),
 				"supabase",
-				"https://app.example.test/",
+				test.redirect,
 			)
 			response := httptest.NewRecorder()
 			handler.Config(response, httptest.NewRequest(http.MethodGet, "/api/v1/auth/config", nil))
@@ -153,7 +156,7 @@ func TestSignUpUsesServerCallbackAndDoesNotExposeExistingAccounts(t *testing.T) 
 	}))
 	defer server.Close()
 
-	handler := NewAuthHandlerWithConfig(NewVerifier("", ""), server.URL, "public-test-key", readinessTestDB(t), "supabase", "http://app.example.test/auth/callback")
+	handler := NewAuthHandlerWithConfig(NewVerifier("", "", nil), server.URL, "public-test-key", readinessTestDB(t), "supabase", "http://app.example.test/auth/callback")
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/signup", strings.NewReader(`{"email":"Owner@Example.ci","password":"long-secure-passphrase","fullName":"Awa Koné"}`))
 	response := httptest.NewRecorder()
 	handler.SignUp(response, request)
@@ -185,7 +188,7 @@ func TestRecoverPasswordUsesGenericResponseForUnknownAddress(t *testing.T) {
 	}))
 	defer server.Close()
 
-	handler := NewAuthHandlerWithConfig(NewVerifier("", ""), server.URL, "public-test-key", nil, "supabase", "http://app.example.test/")
+	handler := NewAuthHandlerWithConfig(NewVerifier("", "", nil), server.URL, "public-test-key", nil, "supabase", "http://app.example.test/")
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/recover", strings.NewReader(`{"email":"missing@example.ci"}`))
 	response := httptest.NewRecorder()
 	handler.RecoverPassword(response, request)
@@ -209,7 +212,7 @@ func TestLogoutForwardsTheSupabaseAccessToken(t *testing.T) {
 	}))
 	defer server.Close()
 
-	handler := NewAuthHandlerWithConfig(NewVerifier("", ""), server.URL, "public-test-key", nil, "supabase", "")
+	handler := NewAuthHandlerWithConfig(NewVerifier("", "", nil), server.URL, "public-test-key", nil, "supabase", "")
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
 	request.Header.Set("Authorization", "Bearer user-access-token")
 	response := httptest.NewRecorder()

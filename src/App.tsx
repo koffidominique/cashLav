@@ -25,10 +25,18 @@ import {
 } from 'lucide-react';
 import { BaysQueueView } from './components/BaysQueueView.tsx';
 import { CashCheckoutModal } from './components/CashCheckoutModal.tsx';
-import { CashRegisterView } from './components/CashRegisterView.tsx';
-import { ClientsTariffsView } from './components/ClientsTariffsView.tsx';
-import { DashboardView } from './components/DashboardView.tsx';
-import { InventoryView } from './components/InventoryView.tsx';
+import { lazy, Suspense } from 'react';
+// Code splitting : les vues lourdes (recharts, jspdf/html2canvas, tableaux admin)
+// sont chargées à la demande pour alléger le bundle principal (PWA mobile 3G).
+const CashRegisterView = lazy(() => import('./components/CashRegisterView.tsx').then(m => ({ default: m.CashRegisterView })));
+const ClientsTariffsView = lazy(() => import('./components/ClientsTariffsView.tsx').then(m => ({ default: m.ClientsTariffsView })));
+const DashboardView = lazy(() => import('./components/DashboardView.tsx').then(m => ({ default: m.DashboardView })));
+const InventoryView = lazy(() => import('./components/InventoryView.tsx').then(m => ({ default: m.InventoryView })));
+const PlanningView = lazy(() => import('./components/PlanningView.tsx').then(m => ({ default: m.PlanningView })));
+const ReceiptExportModal = lazy(() => import('./components/ReceiptExportModal.tsx').then(m => ({ default: m.ReceiptExportModal })));
+const SettingsView = lazy(() => import('./components/SettingsView.tsx').then(m => ({ default: m.SettingsView })));
+const SuperAdminView = lazy(() => import('./components/SuperAdminView.tsx').then(m => ({ default: m.SuperAdminView })));
+const WashersView = lazy(() => import('./components/WashersView.tsx').then(m => ({ default: m.WashersView })));
 import { MobileBottomNav } from './components/MobileBottomNav.tsx';
 import { MobileCashRegister } from './components/MobileCashRegister.tsx';
 import { MobileDashboardView } from './components/MobileDashboardView.tsx';
@@ -37,18 +45,14 @@ import { MobilePlanningView } from './components/MobilePlanningView.tsx';
 import { NewTicketModal } from './components/NewTicketModal.tsx';
 import { OfflineIndicator } from './components/OfflineIndicator.tsx';
 import { PWAInstallButton } from './components/PWAInstallButton.tsx';
-import { PlanningView } from './components/PlanningView.tsx';
 import { LoginView } from './components/LoginView.tsx';
-import { ReceiptExportModal } from './components/ReceiptExportModal.tsx';
-import { SettingsView } from './components/SettingsView.tsx';
 import { SkeletonCard } from './components/SkeletonLoader.tsx';
-import { SuperAdminView } from './components/SuperAdminView.tsx';
 import { VerticalPowerUpDock } from './components/VerticalPowerUpDock.tsx';
-import { WashersView } from './components/WashersView.tsx';
 import type { ReceiptDocumentData } from './lib/receiptExport.ts';
 import { useOnlineStatus } from './hooks/useOnlineStatus.ts';
 import { useOfflineCashQueue } from './hooks/useOfflineCashQueue.ts';
 import { useStockAlerts } from './hooks/useStockAlerts.ts';
+import { useAnalyticsEvents } from './hooks/useAnalyticsEvents.ts';
 import { enqueueOfflineCashPayment } from './lib/offlineCashQueue.ts';
 import { authConfig, clearAuth, hasPendingAuthCallback, logout, restoreAuth, type AuthSession } from './lib/auth.ts';
 import {
@@ -59,6 +63,9 @@ import {
   createStation,
   createStationBay,
   createStaffLeave,
+  createSubscriptionRenewalRequest,
+  createSubscriptionRequest,
+  createSubscriptionUpgradeRequest,
   createWasher,
   fetchAnalyticsOverview,
   fetchWorkspace,
@@ -344,6 +351,16 @@ export default function App() {
     }, 30_000);
     return () => window.clearInterval(interval);
   }, [authReady, authMode, authSession?.accessToken, sessionCtx.tenantId, sessionCtx.stationId, scope, period, refreshData]);
+
+  // Temps réel SSE : chaque événement métier du tenant déclenche un
+  // rafraîchissement immédiat, en complément du polling 30 s de secours.
+  useAnalyticsEvents(
+    authSession ? sessionCtx : null,
+    Boolean(authReady && sessionCtx.tenantId),
+    useCallback(() => {
+      void refreshData(sessionCtx, scope, period);
+    }, [sessionCtx, scope, period, refreshData])
+  );
 
   const offlineQueue = useOfflineCashQueue(
     sessionCtx.tenantId,
@@ -788,6 +805,7 @@ export default function App() {
                   animate="animate"
                   exit="exit"
                 >
+                  <Suspense fallback={<div className="h-64 rounded-2xl bg-white dark:bg-[#131A26] erp-surface animate-pulse" />}>
                   <SuperAdminView
                     sessionCtx={sessionCtx}
                     onInspectTenant={(tenantId, stationId) => {
@@ -797,6 +815,7 @@ export default function App() {
                     }}
                     onPlansChanged={() => refreshData(sessionCtx, scope, period)}
                   />
+                  </Suspense>
                 </motion.div>
               ) : !workspace ? (
                 workspaceLoading ? (
@@ -873,7 +892,7 @@ export default function App() {
                     />
                   )}
                   {activeTab === 'dashboard' && !isMobile && (
-                    <DashboardView
+                    <Suspense fallback={<div className="h-64 rounded-2xl bg-white dark:bg-[#131A26] erp-surface animate-pulse" />}><DashboardView
                       workspace={workspace}
                       analytics={analytics}
                       queuedTicketIds={offlineQueue.queuedTicketIds}
@@ -885,7 +904,7 @@ export default function App() {
                       onOpenNewTicket={() => openNewTicket(undefined)}
                       onOpenCheckout={(t) => setCheckoutTicket(t)}
                       onNavigate={(tab) => setActiveTab(tab)}
-                    />
+                    /></Suspense>
                   )}
                   {activeTab === 'bays' && (
                     <BaysQueueView
@@ -930,7 +949,7 @@ export default function App() {
                     />
                   )}
                   {activeTab === 'cash' && !isMobile && (
-                    <CashRegisterView
+                    <Suspense fallback={<div className="h-64 rounded-2xl bg-white dark:bg-[#131A26] erp-surface animate-pulse" />}><CashRegisterView
                       workspace={workspace}
                       sessionCtx={sessionCtx}
                       actorRole={sessionCtx.actorRole}
@@ -949,10 +968,10 @@ export default function App() {
                       }
                       onOpenCheckout={(t) => setCheckoutTicket(t)}
                       onOpenReceipt={(doc) => setReceiptData(doc as ReceiptDocumentData | null)}
-                    />
+                    /></Suspense>
                   )}
                   {activeTab === 'washers' && (
-                    <WashersView
+                    <Suspense fallback={<div className="h-64 rounded-2xl bg-white dark:bg-[#131A26] erp-surface animate-pulse" />}><WashersView
                       workspace={workspace}
                       analytics={analytics}
                       onCreateWasher={(payload) =>
@@ -964,7 +983,7 @@ export default function App() {
                       onRecordPayouts={(payload, key) =>
                         runMutation(() => recordWasherPayouts(sessionCtx, payload, key))
                       }
-                    />
+                    /></Suspense>
                   )}
                   {activeTab === 'planning' && isMobile && (
                     <MobilePlanningView
@@ -973,6 +992,7 @@ export default function App() {
                     />
                   )}
                   {activeTab === 'planning' && !isMobile && (
+                    <Suspense fallback={<div className="h-64 rounded-2xl bg-white dark:bg-[#131A26] erp-surface animate-pulse" />}>
                     <PlanningView
                       workspace={workspace}
                       actorRole={sessionCtx.actorRole}
@@ -981,10 +1001,10 @@ export default function App() {
                       onCreateLeave={(payload) => runMutation(() => createStaffLeave(sessionCtx, payload))}
                       onReviewLeave={(id, status) => runMutation(() => reviewStaffLeave(sessionCtx, id, status))}
                       onUpdateWasherRole={(id, payload) => runMutation(() => updateWasherRole(sessionCtx, id, payload))}
-                    />
+                    /></Suspense>
                   )}
                   {activeTab === 'inventory' && (
-                    <InventoryView
+                    <Suspense fallback={<div className="h-64 rounded-2xl bg-white dark:bg-[#131A26] erp-surface animate-pulse" />}><InventoryView
                       workspace={workspace}
                       actorRole={sessionCtx.actorRole}
                       evaluatedItems={stockAlerts.evaluatedItems}
@@ -1005,11 +1025,11 @@ export default function App() {
                       onUpdateThreshold={(id, payload) =>
                         runMutation(() => updateInventoryThreshold(sessionCtx, id, payload))
                       }
-                    />
+                    /></Suspense>
                   )}
-                  {activeTab === 'clients' && <ClientsTariffsView workspace={workspace} />}
+                  {activeTab === 'clients' && <Suspense fallback={<div className="h-64 rounded-2xl bg-white dark:bg-[#131A26] erp-surface animate-pulse" />}><ClientsTariffsView workspace={workspace} sessionCtx={sessionCtx} /></Suspense>}
                   {activeTab === 'settings' && (
-                    <SettingsView
+                    <Suspense fallback={<div className="h-64 rounded-2xl bg-white dark:bg-[#131A26] erp-surface animate-pulse" />}><SettingsView
                       workspace={workspace}
                       actorRole={sessionCtx.actorRole}
                       isDark={isDark}
@@ -1034,11 +1054,20 @@ export default function App() {
                       }
                       onSaveSmsConfig={(payload) => runMutation(() => updateSmsGatewayConfig(sessionCtx, payload))}
                       onSendSms={sendSms}
+                      sessionCtx={sessionCtx}
                       onResetDemo={async () => {
                         await resetDemoData(sessionCtx);
                         await refreshData(sessionCtx, scope, period);
                       }}
-                    />
+                      onSubmitSubscriptionRequest={(action, payload) =>
+                        (action === 'new'
+                          ? createSubscriptionRequest(sessionCtx, payload)
+                          : action === 'renew'
+                            ? createSubscriptionRenewalRequest(sessionCtx, payload)
+                            : createSubscriptionUpgradeRequest(sessionCtx, payload)
+                        ).then(() => undefined)
+                      }
+                    /></Suspense>
                   )}
                 </motion.div>
               )}

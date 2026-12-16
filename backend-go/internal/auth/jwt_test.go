@@ -26,7 +26,7 @@ func base() map[string]any {
 	return map[string]any{"sub": "user-test", "email": "test@example.ci", "role": "authenticated", "aud": "authenticated", "exp": time.Now().Add(time.Hour).Unix(), "app_metadata": map[string]any{"erp_role": "STATION_MANAGER", "tenant_id": "tenant-test", "station_id": "station-test"}}
 }
 func TestJWTSignatureExpiryScope(t *testing.T) {
-	v := NewVerifier("", "test-only-secret")
+	v := NewVerifier("", "test-only-secret", nil)
 	c := base()
 	token := signed(t, c, "test-only-secret")
 	id, err := v.Verify(token)
@@ -51,7 +51,7 @@ func TestJWTSignatureExpiryScope(t *testing.T) {
 	}
 }
 func TestJWTMultiStationAndRole(t *testing.T) {
-	v := NewVerifier("", "test-only-secret")
+	v := NewVerifier("", "test-only-secret", nil)
 	c := base()
 	c["app_metadata"] = map[string]any{"erp_role": "TENANT_ADMIN", "tenant_id": "tenant-test", "station_ids": []string{"station-one", "station-two"}}
 	id, err := v.Verify(signed(t, c, "test-only-secret"))

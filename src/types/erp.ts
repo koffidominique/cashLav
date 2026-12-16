@@ -26,7 +26,7 @@ export type UserRole =
   | 'STATION_MANAGER'
   | 'CASHIER';
 
-export type PlanCode = 'STARTER' | 'PRO';
+export type PlanCode = 'STARTER' | 'PRO' | 'BUSINESS' | 'ENTERPRISE';
 export type TenantStatus = 'ACTIVE' | 'SUSPENDED' | 'TRIAL';
 
 export interface PlanEntitlements {

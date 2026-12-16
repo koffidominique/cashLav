@@ -263,8 +263,9 @@ export const CashClosuresHistoryPanel: React.FC<CashClosuresHistoryPanelProps> =
 
   const handleExportPDF = () => {
     if (filteredItems.length === 0) return;
-    const file = exportClosuresSummaryPDF(exportPayload, workspace.tenant.name, scopeLabel);
-    setExportNotice(`Récapitulatif PDF gérant téléchargé : ${file}`);
+    void exportClosuresSummaryPDF(exportPayload, workspace.tenant.name, scopeLabel).then((file) => {
+      setExportNotice(`Récapitulatif PDF gérant téléchargé : ${file}`);
+    });
   };
 
   const handleExportCSV = () => {

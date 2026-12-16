@@ -13,6 +13,9 @@ import {
 } from 'lucide-react';
 import { useOnlineStatus } from '../hooks/useOnlineStatus.ts';
 import {
+  adminApproveSubscriptionRequest,
+  adminListSubscriptionRequests,
+  adminRejectSubscriptionRequest,
   createTenantAdmin,
   fetchSuperAdminOverview,
   recordSubscriptionPayment,
@@ -36,6 +39,7 @@ import {
   type PlanCode,
   type PlanEntitlements,
   type SubscriptionPlanConfig,
+  type SubscriptionRequest,
   type SuperAdminOverview,
   type TenantStatus,
 } from '../types/erp.ts';
@@ -46,7 +50,7 @@ interface SuperAdminViewProps {
   onPlansChanged: () => void;
 }
 
-type SuperTab = 'tenants' | 'plans' | 'billing' | 'audit';
+type SuperTab = 'requests' | 'tenants' | 'plans' | 'billing' | 'audit';
 
 export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
   sessionCtx,
@@ -78,6 +82,9 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
   const [payPeriod, setPayPeriod] = useState('Décembre 2026');
   const [payRef, setPayRef] = useState('ESP-SAAS-');
 
+  // File d'approbation des demandes d'abonnement client.
+  const [subRequests, setSubRequests] = useState<SubscriptionRequest[]>([]);
+
   const loadData = useCallback(async () => {
     setLoading(true);
     setErrorMsg('');
@@ -102,6 +109,11 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
         setPayTenantId(data.tenants[0].id);
         setPayPlanCode(data.tenants[0].planCode);
       }
+      try {
+        setSubRequests(await adminListSubscriptionRequests(adminCtxStatic(sessionCtx)));
+      } catch {
+        setSubRequests([]);
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Erreur chargement SuperAdmin');
     } finally {
@@ -114,6 +126,30 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
   }, [loadData]);
 
   const adminCtx: SessionContext = { ...sessionCtx, actorRole: 'SUPERADMIN' };
+  // adminCtx est reconstruit à chaque rendu ; pour loadData (useCallback) un
+  // instantané stable suffit.
+  const adminCtxStatic = (ctx: SessionContext): SessionContext => ({ ...ctx, actorRole: 'SUPERADMIN' });
+
+  const handleSubscriptionDecision = async (req: SubscriptionRequest, decision: 'approve' | 'reject') => {
+    if (!isOnline) return;
+    setBusy(true);
+    setFeedback('');
+    setErrorMsg('');
+    try {
+      if (decision === 'approve') {
+        await adminApproveSubscriptionRequest(adminCtx, req.id);
+        setFeedback(`Demande de ${req.tenantName} approuvée : offre ${req.planCode} activée.`);
+      } else {
+        await adminRejectSubscriptionRequest(adminCtx, req.id, { reason: 'Rejeté depuis la console SuperAdmin' });
+        setFeedback(`Demande de ${req.tenantName} rejetée.`);
+      }
+      await loadData();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Erreur traitement demande');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleSavePlan = async (plan: SubscriptionPlanConfig) => {
     if (!isOnline) return;
@@ -362,6 +398,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
       {/* Sub-navigation with layoutId indicator */}
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 dark:border-white/[0.08] pb-3">
         {[
+          { id: 'requests' as const, label: 'Demandes d’abonnement', icon: ShieldCheck },
           { id: 'tenants' as const, label: 'Entreprises & Stations', icon: Building2 },
           { id: 'plans' as const, label: 'Offres & Limites (Dynamique)', icon: Layers },
           { id: 'billing' as const, label: 'Paiements Abonnements', icon: CreditCard },
@@ -396,6 +433,104 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
       </div>
 
       <AnimatePresence mode="wait">
+        {subTab === 'requests' && (
+          <motion.section
+            key="sa-requests"
+            variants={VIEW_VARIANTS}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+            className="rounded-2xl bg-white dark:bg-[#131A26] erp-surface p-5 overflow-x-auto"
+          >
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white mb-3">
+              File d’approbation — demandes d’abonnement, renouvellement et changement d’offre
+            </h3>
+            {subRequests.length === 0 ? (
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Aucune demande enregistrée pour le moment.
+              </p>
+            ) : (
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-100 dark:border-white/[0.06] text-slate-500">
+                    <th className="py-2 pr-3 font-medium">Entreprise</th>
+                    <th className="py-2 pr-3 font-medium">Offre / Période</th>
+                    <th className="py-2 pr-3 font-medium">Référence</th>
+                    <th className="py-2 pr-3 text-right font-medium">Montant</th>
+                    <th className="py-2 pr-3 font-medium">Statut</th>
+                    <th className="py-2 text-right font-medium">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-white/[0.05]">
+                  {subRequests.map((req) => {
+                    const pending = req.status === 'PENDING_REVIEW';
+                    return (
+                      <tr key={req.id}>
+                        <td className="py-2.5 pr-3 font-medium text-slate-900 dark:text-white">
+                          {req.tenantName}
+                          <div className="text-slate-400 font-normal">{req.requestedBy}</div>
+                        </td>
+                        <td className="py-2.5 pr-3 text-slate-600 dark:text-slate-300">
+                          {req.planCode} · {req.periodLabel}
+                        </td>
+                        <td className="py-2.5 pr-3 font-mono text-slate-500">{req.reference}</td>
+                        <td className="py-2.5 pr-3 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-white">
+                          {formatFCFA(req.amountFCFA)}
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                              req.status === 'APPROVED'
+                                ? 'bg-emerald-500/15 text-emerald-500'
+                                : req.status === 'REJECTED'
+                                  ? 'bg-rose-500/15 text-rose-500'
+                                  : 'bg-amber-500/15 text-amber-500'
+                            }`}
+                          >
+                            {req.status === 'APPROVED'
+                              ? 'Approuvée'
+                              : req.status === 'REJECTED'
+                                ? 'Rejetée'
+                                : 'En attente'}
+                          </span>
+                        </td>
+                        <td className="py-2.5 text-right">
+                          {pending ? (
+                            <div className="inline-flex gap-1.5">
+                              <motion.button
+                                whileTap={BUTTON_TAP}
+                                type="button"
+                                disabled={busy || !isOnline}
+                                onClick={() => void handleSubscriptionDecision(req, 'approve')}
+                                className="min-h-[34px] px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-45 text-slate-950 text-[11px] font-semibold erp-cta-emerald cursor-pointer"
+                              >
+                                Approuver
+                              </motion.button>
+                              <motion.button
+                                whileTap={BUTTON_TAP}
+                                type="button"
+                                disabled={busy || !isOnline}
+                                onClick={() => void handleSubscriptionDecision(req, 'reject')}
+                                className="min-h-[34px] px-3 rounded-lg bg-rose-500/90 hover:bg-rose-500 disabled:opacity-45 text-white text-[11px] font-semibold cursor-pointer"
+                              >
+                                Refuser
+                              </motion.button>
+                            </div>
+                          ) : (
+                            <span className="text-slate-400">
+                              {req.reviewedBy ? `Traité par ${req.reviewedBy}` : '—'}
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </motion.section>
+        )}
+
         {subTab === 'tenants' && overview && (
           <motion.section
             key="sa-tenants"

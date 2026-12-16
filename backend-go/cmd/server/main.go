@@ -16,6 +16,7 @@ import (
 	"github.com/go-chi/cors"
 	"github.com/ivoirewash/erp-backend/internal/auth"
 	"github.com/ivoirewash/erp-backend/internal/handlers"
+	"github.com/joho/godotenv"
 	_ "github.com/lib/pq"
 )
 
@@ -24,11 +25,18 @@ func buildRouter(db *sql.DB, verifier *auth.Verifier) http.Handler {
 	r.Use(middleware.RequestID)
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
-	origins := strings.Split(os.Getenv("CORS_ORIGINS"), ",")
-	if len(origins) == 1 && strings.TrimSpace(origins[0]) == "" {
-		origins = []string{"*"}
+	origins := strings.Split(strings.TrimSpace(os.Getenv("CORS_ORIGINS")), ",")
+	filtered := origins[:0]
+	for _, o := range origins {
+		if o = strings.TrimSpace(o); o != "" && o != "*" {
+			filtered = append(filtered, o)
+		}
 	}
-	r.Use(cors.Handler(cors.Options{AllowedOrigins: origins, AllowedMethods: []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}, AllowedHeaders: []string{"Accept", "Authorization", "Content-Type", "Idempotency-Key", "X-Tenant-Id", "X-Station-Id"}}))
+	if len(filtered) == 0 {
+		filtered = []string{"http://localhost:3000", "http://localhost:5173", "http://127.0.0.1:5173"}
+		log.Println("CORS_ORIGINS non défini : origines de développement par défaut uniquement")
+	}
+	r.Use(cors.Handler(cors.Options{AllowedOrigins: filtered, AllowedMethods: []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}, AllowedHeaders: []string{"Accept", "Authorization", "Content-Type", "Idempotency-Key", "X-Tenant-Id", "X-Station-Id"}, AllowCredentials: false}))
 
 	health := func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -141,6 +149,11 @@ func replyJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func main() {
+	_ = godotenv.Load(".env")
+	_ = godotenv.Load("../.env")
+	log.Printf("ENV SUPABASE_URL: %q", os.Getenv("SUPABASE_URL"))
+	log.Printf("ENV SUPABASE_ANON_KEY: %q", os.Getenv("SUPABASE_ANON_KEY")[:20]+"...")
+	log.Printf("ENV SUPABASE_AUTH_REDIRECT_URL: %q", os.Getenv("SUPABASE_AUTH_REDIRECT_URL"))
 	var db *sql.DB
 	if dsn := os.Getenv("SUPABASE_DB_URL"); dsn != "" {
 		var err error
@@ -167,7 +180,44 @@ func main() {
 	if port == "" {
 		port = "8080"
 	}
-	server := &http.Server{Addr: ":" + port, Handler: buildRouter(db, auth.NewVerifier(os.Getenv("SUPABASE_URL"), os.Getenv("SUPABASE_JWT_SECRET"))), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
-	log.Printf("IvoireWash Go ERP API démarre sur :%s", port)
+	// Garde-fou production : refuse de demarrer avec un role BYPASSRLS
+	// (postgres / service_role) qui contournent les politiques RLS. En production,
+	// SUPABASE_DB_URL doit utiliser le role erp_api (NOBYPASSRLS, migration 008).
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("NODE_ENV")), "production") {
+		if user := dbUserFromDSN(os.Getenv("SUPABASE_DB_URL")); user == "postgres" || user == "service_role" {
+			log.Fatalf("Refus de demarrage en production: SUPABASE_DB_URL utilise le role %s (BYPASSRLS). Utiliser le role erp_api (NOBYPASSRLS).", user)
+		}
+	}
+	server := &http.Server{Addr: ":" + port, Handler: buildRouter(db, auth.NewVerifier(os.Getenv("SUPABASE_URL"), os.Getenv("SUPABASE_JWT_SECRET"), db)), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
+	log.Printf("IvoireWash Go ERP API demarre sur :%s", port)
 	log.Fatal(server.ListenAndServe())
+}
+
+// dbUserFromDSN extrait le nom d'utilisateur d'une DSN PostgreSQL
+// (postgresql://user:password@host:port/dbname?... ou user=... ). Retourne
+// une chaine vide quand aucun utilisateur n'est identifiable.
+func dbUserFromDSN(dsn string) string {
+	dsn = strings.TrimSpace(dsn)
+	if dsn == "" {
+		return ""
+	}
+	if strings.HasPrefix(dsn, "postgresql://") || strings.HasPrefix(dsn, "postgres://") {
+		rest := dsn
+		for _, p := range []string{"postgresql://", "postgres://"} {
+			if strings.HasPrefix(rest, p) {
+				rest = strings.TrimPrefix(rest, p)
+				break
+			}
+		}
+		rest = strings.SplitN(rest, "@", 2)[0]
+		user := strings.SplitN(rest, ":", 2)[0]
+		return strings.ToLower(strings.TrimSpace(user))
+	}
+	// Forme libpq key=value : user=postgres ...
+	for _, kv := range strings.Fields(dsn) {
+		if strings.HasPrefix(strings.ToLower(kv), "user=") {
+			return strings.ToLower(strings.TrimPrefix(kv, "user="))
+		}
+	}
+	return ""
 }

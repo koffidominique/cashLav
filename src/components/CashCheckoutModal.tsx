@@ -6,7 +6,7 @@ import { generateIdempotencyKey } from '../lib/api.ts';
 import { isNetworkError } from '../lib/offlineCashQueue.ts';
 import {
   buildWashReceiptData,
-  exportReceiptToPDF,
+  exportReceiptToPDFAsync,
   type ReceiptDocumentData,
   type ReceiptFormat,
 } from '../lib/receiptExport.ts';
@@ -373,8 +373,7 @@ export const CashCheckoutModal: React.FC<CashCheckoutModalProps> = ({
                       receipt.isPaid = true;
                       receipt.cashReceivedFCFA = cashInput;
                       receipt.changeReturnedFCFA = changeDue;
-                      const file = exportReceiptToPDF(receipt, receiptFormat);
-                      setExportedFile(file);
+                      void exportReceiptToPDFAsync(receipt, receiptFormat).then(setExportedFile);
                     }}
                     className="flex-1 min-h-[44px] flex items-center justify-center gap-2 rounded-xl erp-surface-sub bg-slate-100 dark:bg-[#182234] text-xs sm:text-sm font-semibold text-slate-900 dark:text-white cursor-pointer whitespace-nowrap px-3"
                   >

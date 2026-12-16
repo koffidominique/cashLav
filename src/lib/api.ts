@@ -62,6 +62,12 @@ const WORKSPACE_ARRAY_FIELDS = [
   'leaveRequests',
 ] as const;
 
+// Durée de conservation du cache workspace : les snapshots contiennent des
+// données métier (clients, plaques, montants) — ils expirent après 24 h et
+// sont systématiquement purgés à la déconnexion (clearAuth).
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const CACHE_STORED_AT = 'storedAt';
+
 function cacheKey(tenantId:string,stationId:string):string { const email=storedAuth()?.email; return `${CACHE_KEY_PREFIX}${tenantId}_${stationId}${email ? `_secure_${email}` : ''}`; }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -91,9 +97,17 @@ export function getCachedWorkspace(tenantId: string, stationId: string): Workspa
     if (!raw) return null;
 
     const cached: unknown = JSON.parse(raw);
-    if (isWorkspaceSnapshot(cached)) return cached;
+    const rec = cached as Record<string, unknown> | null;
+    if (
+      isWorkspaceSnapshot(cached) &&
+      typeof rec?.[CACHE_STORED_AT] === 'number' &&
+      Date.now() - (rec[CACHE_STORED_AT] as number) < CACHE_TTL_MS
+    ) {
+      return cached;
+    }
 
-    // Discard stale/corrupt snapshots instead of letting malformed local data crash the UI.
+    // Expiré (TTL 24 h) ou corrompu : purge immédiate au lieu de servir des
+    // données métier potentiellement obsolètes depuis le stockage local.
     localStorage.removeItem(key);
     return null;
   } catch {
@@ -111,10 +125,21 @@ export function setCachedWorkspace(snapshot: WorkspaceSnapshot): void {
   try {
     localStorage.setItem(
       cacheKey(snapshot.tenant.id, snapshot.activeStationId),
-      JSON.stringify(snapshot)
+      JSON.stringify({ ...snapshot, [CACHE_STORED_AT]: Date.now() })
     );
   } catch {
     // ignore storage quota errors
+  }
+}
+
+/** Purge toutes les entrées de cache workspace (toutes entreprises/stations). */
+export function clearWorkspaceCache(): void {
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith(CACHE_KEY_PREFIX)) localStorage.removeItem(key);
+    }
+  } catch {
+    // storage unavailable
   }
 }
 

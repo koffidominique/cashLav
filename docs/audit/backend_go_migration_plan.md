@@ -1,5 +1,12 @@
 # Phase 0 — Plan de Migration Backend Go
 
+> **⚠️ Statut (mise à jour) : ce document est un plan historique.** La migration est
+> **terminée** : `server.ts` et les dépendances Express ont été supprimés du dépôt,
+> le backend unique est en Go (`backend-go/`), le frontend n'appelle que `/api/v1`
+> du service Go, et les migrations livrées vont de 001 à 009 (006 RBAC/souscriptions,
+> 008 `erp_api NOBYPASSRLS` + RLS, 009 plan STARTER technique). Ce plan est conservé
+> pour tracer les décisions ; les tableaux « À créer » ci-dessous sont tous « Implémenté ».
+
 ## 1. Principe
 
 Le backend métier doit être **exclusivement en Go** (INSTRUCTIONS.md §12). Le serveur Express (`server.ts`) ne doit plus porter de logique métier en production. La migration est **progressive** : chaque route Express est inventoriée, associée à un service métier, réimplémentée en Go, testée, puis le frontend est basculé vers l'API Go avant suppression d'Express.
@@ -141,9 +148,10 @@ backend-go/
     rbac_handlers.go          # RBAC (à créer)
   supabase/migrations/
     001_init.sql → 005_*.sql  # Existant
-    006_rbac.sql              # À créer (roles, permissions, user_roles, ...)
-    007_subscription_workflow.sql  # À créer (requests, payments, events, plan_versions)
-    008_saas_cleanup.sql      # À créer (remplacement plans BUSINESS/ENTERPRISE → STARTER/PRO)
+    006_rbac_subscriptions.sql    # Livré : RBAC, rôles, permissions, plans STARTER/PRO, demandes
+    007_business_domain.sql       # Livré : customers, vehicles, services, wash_orders, support…
+    008_tariff_isolation_and_operation_rls.sql  # Livré : erp_api NOBYPASSRLS + RLS opérationnelle
+    009_signup_starter_plan.sql   # Livré : plan STARTER « Découverte » gratuit (onboarding)
 ```
 
 ## 4. Sécurité — règles non négociables
@@ -169,7 +177,7 @@ backend-go/
 8. **Semaine 8** : Abonnements (plans STARTER/PRO, workflow souscription, états étendus).
 9. **Semaine 9** : SuperAdmin (overview, tenants, subscription-requests, plans, support).
 10. **Semaine 10** : Bascule frontend `src/lib/api.ts` vers API Go + tests de régression.
-11. **Semaine 11** : Suppression de `server.ts` et des dépendances Express.
+11. ~~Semaine 11 : Suppression de `server.ts` et des dépendances Express~~ ✅ **FAIT**
 
 ## 6. Critères d'acceptation par phase
 
