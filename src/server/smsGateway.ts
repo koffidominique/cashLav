@@ -25,15 +25,19 @@ export interface CarrierDetectionResult {
  * - 21 / 25 / 27   -> Fixe CI
  */
 export function detectIvorianCarrier(rawPhone: string): CarrierDetectionResult {
-  const digitsOnly = String(rawPhone || '').replace(/\D+/g, '');
+  const trimmed = String(rawPhone || '').trim();
+  const digitsOnly = trimmed.replace(/\D+/g, '');
   let localDigits = digitsOnly;
+  if (trimmed.startsWith('+') && !trimmed.startsWith('+225')) {
+    return { valid: false, normalizedPhone: rawPhone || '+225', carrierLabel: 'Numéro invalide', errorReason: 'Seuls les numéros mobiles Côte d’Ivoire (+225) sont acceptés.' };
+  }
   if (localDigits.startsWith('00225')) {
     localDigits = localDigits.slice(5);
-  } else if (localDigits.startsWith('225') && localDigits.length >= 11) {
+  } else if (localDigits.startsWith('225') && localDigits.length === 13) {
     localDigits = localDigits.slice(3);
   }
 
-  if (localDigits.length !== 10 && localDigits.length !== 8) {
+  if (localDigits.length !== 10) {
     return {
       valid: false,
       normalizedPhone: rawPhone || '+225',
@@ -43,11 +47,11 @@ export function detectIvorianCarrier(rawPhone: string): CarrierDetectionResult {
   }
 
   const prefix = localDigits.slice(0, 2);
-  let carrierLabel = 'Réseau CI';
-  if (prefix === '07') carrierLabel = 'Orange CI';
-  else if (prefix === '05') carrierLabel = 'MTN CI';
-  else if (prefix === '01') carrierLabel = 'Moov Africa CI';
-  else if (prefix === '27' || prefix === '25' || prefix === '21') carrierLabel = 'Fixe CI';
+  const carriers: Record<string, string> = { '07': 'Orange CI', '05': 'MTN CI', '01': 'Moov Africa CI' };
+  const carrierLabel = carriers[prefix];
+  if (!carrierLabel) {
+    return { valid: false, normalizedPhone: rawPhone || '+225', carrierLabel: 'Numéro invalide', errorReason: 'Numéro mobile CI invalide : préfixes 01, 05 ou 07 attendus.' };
+  }
 
   const formattedPairs = localDigits.match(/.{1,2}/g)?.join(' ') ?? localDigits;
   return {

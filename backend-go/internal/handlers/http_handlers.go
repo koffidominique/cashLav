@@ -1,10 +1,12 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/ivoirewash/erp-backend/internal/auth"
 	"github.com/ivoirewash/erp-backend/internal/service"
 )
 
@@ -21,7 +23,26 @@ func (h *ERPHandler) RegisterRoutes(r chi.Router) {
 	r.Post("/api/tickets/{id}/checkout-cash", h.CheckoutCash)
 }
 
+func legacyScope(w http.ResponseWriter, r *http.Request) bool {
+	id, ok := auth.FromContext(r.Context())
+	if !ok {
+		http.Error(w, "Authentification requise", 401)
+		return false
+	}
+	tenant, station, err := id.Scope(r.Header.Get("X-Tenant-Id"), r.Header.Get("X-Station-Id"))
+	if err != nil {
+		http.Error(w, err.Error(), 403)
+		return false
+	}
+	id.TenantID = tenant
+	id.StationID = station
+	*r = *r.WithContext(context.WithValue(r.Context(), auth.ScopeKey{}, id))
+	return true
+}
 func (h *ERPHandler) CreateTicket(w http.ResponseWriter, r *http.Request) {
+	if !legacyScope(w, r) {
+		return
+	}
 	var in service.CreateTicketInput
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		http.Error(w, "payload JSON invalide", http.StatusBadRequest)
@@ -38,6 +59,9 @@ func (h *ERPHandler) CreateTicket(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *ERPHandler) CheckoutCash(w http.ResponseWriter, r *http.Request) {
+	if !legacyScope(w, r) {
+		return
+	}
 	ticketID := chi.URLParam(r, "id")
 	var body struct {
 		CashReceivedFCFA int `json:"cash_received_fcfa"`

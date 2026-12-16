@@ -4,9 +4,11 @@ import {
   AlertTriangle,
   Banknote,
   Building2,
+  CalendarDays,
   CarFront,
   Droplets,
   LayoutDashboard,
+  LogOut,
   MapPin,
   Menu,
   Moon,
@@ -28,6 +30,8 @@ import { InventoryView } from './components/InventoryView.tsx';
 import { NewTicketModal } from './components/NewTicketModal.tsx';
 import { OfflineIndicator } from './components/OfflineIndicator.tsx';
 import { PWAInstallButton } from './components/PWAInstallButton.tsx';
+import { PlanningView } from './components/PlanningView.tsx';
+import { LoginView } from './components/LoginView.tsx';
 import { ReceiptExportModal } from './components/ReceiptExportModal.tsx';
 import { SettingsView } from './components/SettingsView.tsx';
 import { SuperAdminView } from './components/SuperAdminView.tsx';
@@ -38,6 +42,7 @@ import { useOnlineStatus } from './hooks/useOnlineStatus.ts';
 import { useOfflineCashQueue } from './hooks/useOfflineCashQueue.ts';
 import { useStockAlerts } from './hooks/useStockAlerts.ts';
 import { enqueueOfflineCashPayment } from './lib/offlineCashQueue.ts';
+import { authConfig, clearAuth, logout, restoreAuth, type AuthSession } from './lib/auth.ts';
 import {
   addCashExpense,
   closeCashRegister,
@@ -45,9 +50,11 @@ import {
   createOrder,
   createStation,
   createStationBay,
+  createStaffLeave,
   createWasher,
   fetchAnalyticsOverview,
   fetchWorkspace,
+  generateWeeklyRotation,
   getCachedWorkspace,
   openCashRegister,
   recordCashPayment,
@@ -55,13 +62,18 @@ import {
   recordWasherPayouts,
   resetDemoData,
   restockInventoryItem,
+  reviewStaffLeave,
+  sendSmsNotification,
   updateBayStatus,
   updateCompanyStationSettings,
   updateInventoryThreshold,
   updateOrderStatus,
+  updateSmsGatewayConfig,
   updateStationBayConfig,
   updateTariffsSettings,
+  updateWasherRole,
   updateWasherStatus,
+  upsertWeeklyShift,
   type SessionContext,
 } from './lib/api.ts';
 import {
@@ -76,6 +88,7 @@ import {
 import {
   formatInventoryQty,
   type AnalyticsOverview,
+  type SmsMessageLog,
   type UserRole,
   type WashTicket,
   type WorkspaceSnapshot,
@@ -86,6 +99,7 @@ type NavTab =
   | 'bays'
   | 'cash'
   | 'washers'
+  | 'planning'
   | 'inventory'
   | 'clients'
   | 'settings'
@@ -113,6 +127,7 @@ const NAV_ITEMS: Array<{
   { id: 'bays', label: 'Baies & File', shortLabel: 'Baies', icon: CarFront },
   { id: 'cash', label: 'Caisse & Grand livre', shortLabel: 'Caisse', icon: Banknote },
   { id: 'washers', label: 'Équipe Laveurs', shortLabel: 'Équipe', icon: Users },
+  { id: 'planning', label: 'Plannings & Présences', shortLabel: 'Planning', icon: CalendarDays },
   { id: 'inventory', label: 'Stocks Produits', shortLabel: 'Stocks', icon: Package },
   { id: 'clients', label: 'Clients & Tarifs', shortLabel: 'Clients', icon: Droplets },
   { id: 'settings', label: 'Paramètres', shortLabel: 'Réglages', icon: Settings },
@@ -136,6 +151,11 @@ export default function App() {
   const [scope, setScope] = useState<'station' | 'ALL'>('ALL');
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [errorMsg, setErrorMsg] = useState('');
+  const [smsNotice, setSmsNotice] = useState<{ failed: boolean; message: string } | null>(null);
+  const [authMode,setAuthMode] = useState<'demo'|'supabase'>('demo');
+  const [authConfigured,setAuthConfigured] = useState(false);
+  const [authReady,setAuthReady] = useState(false);
+  const [authSession,setAuthSession] = useState<AuthSession|null>(null);
 
   const [showNewTicket, setShowNewTicket] = useState(false);
   const [defaultBayId, setDefaultBayId] = useState<string | undefined>(undefined);
@@ -153,6 +173,26 @@ export default function App() {
     const saved = localStorage.getItem('ivoirewash_theme');
     return saved ? saved === 'dark' : true;
   });
+
+  const applyAuthSession = useCallback((session: AuthSession) => {
+    setAuthSession(session);
+    setSessionCtx({ tenantId: session.tenantId, stationId: session.stationId, actorRole: session.actorRole, actorEmail: session.email, authMode: 'supabase' });
+    setWorkspace(getCachedWorkspace(session.tenantId,session.stationId));
+    setActiveTab(session.actorRole === 'SUPERADMIN' ? 'superadmin' : 'dashboard');
+  },[]);
+
+  useEffect(() => {
+    let mounted=true;
+    authConfig().then(async config => {
+      if(!mounted)return;
+      setAuthMode(config.mode); setAuthConfigured(config.configured);
+      if(config.mode==='supabase') { const session=await restoreAuth(); if(mounted && session) applyAuthSession(session); else if(mounted) setWorkspace(null); }
+      if(mounted) setAuthReady(true);
+    }).catch(() => { if(mounted) setAuthReady(true); });
+    const expired=()=>{ clearAuth(); setAuthSession(null); setWorkspace(null); };
+    window.addEventListener('ivoirewash-auth-expired',expired);
+    return ()=>{mounted=false;window.removeEventListener('ivoirewash-auth-expired',expired);};
+  },[applyAuthSession]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -191,13 +231,13 @@ export default function App() {
   );
 
   useEffect(() => {
-    refreshData(sessionCtx, scope, period);
-  }, [sessionCtx.tenantId, sessionCtx.stationId, scope, period, refreshData]);
+    if (authReady && (authMode === 'demo' || authSession) && sessionCtx.tenantId) refreshData(sessionCtx, scope, period);
+  }, [authReady, authMode, authSession?.accessToken, sessionCtx.tenantId, sessionCtx.stationId, scope, period, refreshData]);
 
   useEffect(() => {
-    if (typeof EventSource === 'undefined') return;
+    if (typeof EventSource === 'undefined' || !authReady || (authMode==='supabase' && !authSession) || (!sessionCtx.tenantId && sessionCtx.actorRole!=='SUPERADMIN')) return;
     const es = new EventSource(
-      `/api/v1/events?tenantId=${encodeURIComponent(sessionCtx.tenantId)}`
+      `/api/v1/events?tenantId=${encodeURIComponent(sessionCtx.tenantId || '*')}`
     );
     const onUpdated = () => {
       refreshData(sessionCtx, scope, period);
@@ -207,7 +247,7 @@ export default function App() {
       es.removeEventListener('erp_updated', onUpdated);
       es.close();
     };
-  }, [sessionCtx.tenantId, sessionCtx.stationId, scope, period, refreshData]);
+  }, [authReady, authMode, authSession?.accessToken, sessionCtx.tenantId, sessionCtx.stationId, scope, period, refreshData]);
 
   const offlineQueue = useOfflineCashQueue(
     sessionCtx.tenantId,
@@ -246,7 +286,30 @@ export default function App() {
     }
   };
 
+  const showSmsFeedback = (log?: SmsMessageLog | null) => {
+    if (!log) return;
+    setSmsNotice({
+      failed: log.status === 'FAILED',
+      message: log.status === 'DELIVERED'
+        ? `SMS simulé envoyé à ${log.recipientPhone} (${log.carrierLabel}).`
+        : `SMS simulé non livré à ${log.recipientPhone} : ${log.errorReason || log.deliveryReceiptCode}.`,
+    });
+  };
+
+  const sendSms = async (payload: Parameters<typeof sendSmsNotification>[1]): Promise<SmsMessageLog> => {
+    let log: SmsMessageLog | undefined;
+    await runMutation(async () => {
+      const result = await sendSmsNotification(sessionCtx, payload);
+      log = result.smsLog;
+      return result.workspace;
+    });
+    if (!log) throw new Error('Aucune confirmation de la passerelle SMS.');
+    showSmsFeedback(log);
+    return log;
+  };
+
   const handleRoleChange = (role: UserRole) => {
+    if (authMode === 'supabase') return;
     const opt = ROLE_OPTIONS.find((r) => r.role === role) ?? ROLE_OPTIONS[0];
     setSessionCtx((prev) => ({ ...prev, actorRole: role, actorEmail: opt.email }));
     if (role === 'SUPERADMIN') {
@@ -294,6 +357,9 @@ export default function App() {
   );
   const activeNav = NAV_ITEMS.find((n) => n.id === activeTab) ?? NAV_ITEMS[0];
 
+  if (!authReady) return <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-[#0B0F17] text-sm text-slate-500">Chargement sécurisé…</div>;
+  if (authMode === 'supabase' && !authSession) return <LoginView configured={authConfigured} onLogin={applyAuthSession} />;
+
   return (
     <MotionConfig reducedMotion="user">
       <div className="min-h-screen bg-slate-50 dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100 flex flex-col lg:flex-row">
@@ -305,7 +371,7 @@ export default function App() {
                 IvoireWash ERP
               </div>
               <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-                {workspace?.tenant.name ?? 'Lagunes Auto Clean CI'}
+                {workspace?.tenant.name ?? (authMode === 'supabase' ? 'Espace sécurisé' : 'Lagunes Auto Clean CI')}
               </div>
             </div>
 
@@ -345,7 +411,7 @@ export default function App() {
                 </select>
               </div>
 
-              <div>
+              {authMode === 'demo' && <div>
                 <label className="flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
                   <Building2 className="w-3 h-3 text-cyan-500" /> Entreprise (Isolation)
                 </label>
@@ -360,9 +426,9 @@ export default function App() {
                     </option>
                   ))}
                 </select>
-              </div>
+              </div>}
 
-              <div>
+              {authMode === 'demo' && <div>
                 <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
                   Profil RBAC actif
                 </label>
@@ -377,7 +443,8 @@ export default function App() {
                     </option>
                   ))}
                 </select>
-              </div>
+              </div>}
+              {authMode === 'supabase' && <div className="text-[11px] text-slate-500 dark:text-slate-400 px-1">{sessionCtx.actorEmail} · {sessionCtx.actorRole}</div>}
             </div>
 
             <nav className="space-y-1.5" aria-label="Navigation principale">
@@ -437,6 +504,7 @@ export default function App() {
               </div>
             )}
             <PWAInstallButton />
+            {authMode === 'supabase' && <button type="button" onClick={async()=>{await logout();setAuthSession(null);setWorkspace(null);}} className="w-full min-h-[40px] px-3 rounded-xl text-xs text-rose-500 inline-flex items-center gap-2"><LogOut className="w-4 h-4" />Déconnexion</button>}
             <motion.button
               type="button"
               whileHover={{ scale: 1.015, y: -1 }}
@@ -525,6 +593,21 @@ export default function App() {
               )}
             </AnimatePresence>
 
+            <AnimatePresence>
+              {smsNotice && (
+                <motion.div
+                  initial={{ opacity: 0, y: -8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  role="status"
+                  className={`mb-5 rounded-xl border px-4 py-3 text-xs font-medium flex items-center justify-between gap-3 ${smsNotice.failed ? 'bg-rose-500/10 border-rose-500/35 text-rose-500' : 'bg-emerald-500/10 border-emerald-500/35 text-emerald-600 dark:text-emerald-400'}`}
+                >
+                  <span>{smsNotice.message}</span>
+                  <button type="button" onClick={() => setSmsNotice(null)} className="cursor-pointer hover:underline">Fermer</button>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
             <AnimatePresence mode="wait">
               {activeTab === 'superadmin' ? (
                 <motion.div
@@ -538,7 +621,7 @@ export default function App() {
                     sessionCtx={sessionCtx}
                     onInspectTenant={(tenantId, stationId) => {
                       handleTenantSwitch(tenantId, stationId);
-                      handleRoleChange('TENANT_ADMIN');
+                      if (authMode === 'demo') handleRoleChange('TENANT_ADMIN');
                       setActiveTab('dashboard');
                     }}
                     onPlansChanged={() => refreshData(sessionCtx, scope, period)}
@@ -591,8 +674,13 @@ export default function App() {
                       queuedTicketIds={offlineQueue.queuedTicketIds}
                       onNewTicketInBay={(bayId) => openNewTicket(bayId)}
                       onTransitionStatus={(id, payload) =>
-                        runMutation(() => updateOrderStatus(sessionCtx, id, payload))
+                        runMutation(async () => {
+                          const result = await updateOrderStatus(sessionCtx, id, payload);
+                          if (result.smsLog && (payload.status === 'FINITION' || (payload.status === 'PRET_A_ENCAISSER' && !workspace?.smsLogs.some(log => log.ticketId === id && log.triggerType === 'AUTO_VEHICLE_READY')))) showSmsFeedback(result.smsLog);
+                          return result.workspace;
+                        })
                       }
+                      onSendSms={(ticketId) => sendSms({ ticketId, triggerType: 'MANUAL_RESEND' }).then(() => undefined)}
                       onToggleBayMaintenance={(bayId, status) =>
                         runMutation(() => updateBayStatus(sessionCtx, bayId, status))
                       }
@@ -635,6 +723,17 @@ export default function App() {
                       onRecordPayouts={(payload, key) =>
                         runMutation(() => recordWasherPayouts(sessionCtx, payload, key))
                       }
+                    />
+                  )}
+                  {activeTab === 'planning' && (
+                    <PlanningView
+                      workspace={workspace}
+                      actorRole={sessionCtx.actorRole}
+                      onUpsertShift={(payload) => runMutation(() => upsertWeeklyShift(sessionCtx, payload))}
+                      onGenerateRotation={(payload) => runMutation(() => generateWeeklyRotation(sessionCtx, payload))}
+                      onCreateLeave={(payload) => runMutation(() => createStaffLeave(sessionCtx, payload))}
+                      onReviewLeave={(id, status) => runMutation(() => reviewStaffLeave(sessionCtx, id, status))}
+                      onUpdateWasherRole={(id, payload) => runMutation(() => updateWasherRole(sessionCtx, id, payload))}
                     />
                   )}
                   {activeTab === 'inventory' && (
@@ -686,6 +785,8 @@ export default function App() {
                       onSaveTariffs={(payload) =>
                         runMutation(() => updateTariffsSettings(sessionCtx, payload))
                       }
+                      onSaveSmsConfig={(payload) => runMutation(() => updateSmsGatewayConfig(sessionCtx, payload))}
+                      onSendSms={sendSms}
                       onResetDemo={async () => {
                         await resetDemoData(sessionCtx);
                         await refreshData(sessionCtx, scope, period);
@@ -737,7 +838,7 @@ export default function App() {
               whileTap={{ scale: 0.92 }}
               onClick={() => setShowMobileMenu(true)}
               className={`min-h-[44px] flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors cursor-pointer ${
-                ['washers', 'inventory', 'clients', 'settings', 'superadmin'].includes(activeTab)
+                ['washers', 'planning', 'inventory', 'clients', 'settings', 'superadmin'].includes(activeTab)
                   ? 'text-cyan-500'
                   : 'text-slate-500 dark:text-slate-400'
               }`}
@@ -799,7 +900,7 @@ export default function App() {
                     ))}
                   </select>
 
-                  <select
+                  {authMode === 'demo' && <select
                     value={sessionCtx.actorRole}
                     onChange={(e) => {
                       handleRoleChange(e.target.value as UserRole);
@@ -812,7 +913,7 @@ export default function App() {
                         Profil : {r.label}
                       </option>
                     ))}
-                  </select>
+                  </select>}
                 </div>
 
                 <div className="grid grid-cols-1 gap-2">
@@ -855,6 +956,7 @@ export default function App() {
 
                 <div className="pt-2 space-y-2.5 border-t border-slate-200 dark:border-white/[0.08]">
                   <PWAInstallButton />
+                  {authMode === 'supabase' && <button type="button" onClick={async()=>{await logout();setAuthSession(null);setWorkspace(null);}} className="w-full min-h-[40px] px-3 rounded-xl text-xs text-rose-500 inline-flex items-center gap-2"><LogOut className="w-4 h-4" />Déconnexion</button>}
                   <button
                     type="button"
                     onClick={() => setIsDark(!isDark)}

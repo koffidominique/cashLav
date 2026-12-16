@@ -306,6 +306,10 @@ test('Power-Up Vertical: Les 6 services primordiaux déclenchent les actions ré
     cashLedger: state.cashLedger.filter((l) => l.stationId === stationId),
     inventory: state.inventory.filter((i) => i.stationId === stationId),
     customers: state.customers.filter((c) => c.tenantId === tenant.id),
+    smsConfig: state.smsConfigs.find((c) => c.tenantId === tenant.id)!,
+    smsLogs: state.smsLogs.filter((m) => m.tenantId === tenant.id && m.stationId === stationId),
+    weeklyShifts: state.weeklyShifts.filter((s) => s.tenantId === tenant.id && s.stationId === stationId),
+    leaveRequests: state.leaveRequests.filter((l) => l.tenantId === tenant.id && l.stationId === stationId),
   };
 
   let quickPkg: string | undefined;

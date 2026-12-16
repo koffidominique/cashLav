@@ -40,11 +40,16 @@ Feuille de route architecturale, métier et technique alignée sur le Master Pro
 - [x] **Reçus de Lavage & Tickets de Caisse (Thermique / PDF)** : aperçu interactif, impression isolée (`80mm`, `58mm`, `A4`) et téléchargement binaire PDF (`jsPDF`) pour les reçus clients, tickets de prise en charge et tickets de clôture Z.
 - [x] **PWA Sécurisée Hors-Ligne** : manifest, icônes, service worker, blocage strict des mutations financières et commandes sans réseau + `Idempotency-Key`.
 - [x] **Portail SuperAdmin SaaS** : gestion des offres, limites dynamiques sans redéploiement, suspension de tenants, paiements manuels et journal d'audit.
-- [x] **Tests Anti-Régression** : suite automatisée (`tests/erp-regression.test.ts`) couvrant les 5 piliers.
+- [x] **Tests Anti-Régression** : suite automatisée (`npm test`, 17 tests) couvrant les 5 piliers, SMS, planning et JWT.
+- [x] **SMS simulé Côte d’Ivoire** : déclenchement à `FINITION` ou fin directe, journal idempotent, renvoi manuel et configuration opérateur.
+- [x] **Planning hebdomadaire** : laveurs/chefs d’équipe, rotations, pointage, congés/permissions et export CSV.
+- [x] **Backend Go 1.22+** : `go test ./...` réussi avec Go 1.22.10 et 1.23.9 ; routes SMS/planning PostgreSQL et JWT.
 
 ### B. Reste à exécuter lors du déploiement sur votre infrastructure cible (Hors Sandbox)
-- [ ] **Déploiement Backend Go (`backend-go/`)** : compiler et exécuter `go test ./...` puis `go run ./cmd/server` sur un serveur disposant de Go 1.22+.
-- [ ] **Provisionnement Supabase PostgreSQL** : créer la base, appliquer `001_init.sql` et `002_multi_tenant_and_ledger.sql`, puis configurer `SUPABASE_DB_URL` et `SUPABASE_JWT_SECRET`.
-- [ ] **Authentification JWT / Supabase Auth réelle** : remplacer les en-têtes de profil de démonstration par des tokens JWT signés validés côté serveur Go.
+- [ ] **Déploiement Backend Go (`backend-go/`)** : tests et démarrage local `go run ./cmd/server` validés ; hébergement externe et secrets non fournis.
+- [x] **Provisionnement Supabase PostgreSQL** : projet `erpLav`, migrations 001–005 appliquées et vérifiées, 22 tables métier et RLS. `SUPABASE_DB_URL` et `SUPABASE_JWT_SECRET` restent à renseigner dans les secrets de l’hébergement cible.
+- [x] **Authentification JWT / Supabase Auth réelle** : implémentée côté Node et Go, profils démo réservés au mode démo. Les vrais comptes/rôles doivent être rattachés via `erp_memberships` ; aucun compte réel n’a été testé.
 - [ ] **Pont ESC/POS Matériel Direct (Optionnel)** : connecter une imprimante thermique Bluetooth/USB directe (en complément de l'impression thermique 58mm/80mm et export PDF déjà intégrés).
-- [ ] **Monitoring & Sauvegardes** : activer les sauvegardes quotidiennes Supabase (PITR) et les alertes sur les endpoints `/health` et `/ready`.
+- [ ] **Monitoring & Sauvegardes** : sauvegardes quotidiennes/PITR et alertes `/health`/`/ready` non activées ; destination d’alerte et hébergement non fournis.
+
+Détails et limites de persistance Express/Go : `docs/implementation_status.md` et `backend-go/README.md`.

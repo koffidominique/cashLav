@@ -21,6 +21,7 @@ import type {
   WeeklyShiftAssignment,
 } from '../types/erp.ts';
 import { addDaysISO, generateWeeklyRotationForStation, getMondayISO } from './planning.ts';
+import { authMode } from './auth.ts';
 import {
   createDefaultSmsConfig,
   renderVehicleReadySms,
@@ -28,7 +29,7 @@ import {
 } from './smsGateway.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), '.data');
-const DATA_FILE = path.join(DATA_DIR, 'washflow-v2-state.json');
+const DATA_FILE = process.env.ERP_DATA_FILE || path.join(DATA_DIR, authMode() === 'supabase' ? 'washflow-production-state.json' : 'washflow-v2-state.json');
 
 function hoursAgo(h: number): string {
   return new Date(Date.now() - h * 3600 * 1000).toISOString();
@@ -400,7 +401,7 @@ export function createInitialState(): ERPState {
       vehicleModel: spec.model,
       category: spec.cat,
       clientName: spec.client,
-      clientPhone: '+225 07 00 00 00',
+      clientPhone: '+225 07 00 00 00 00',
       packageId: pkg.id,
       packageName: pkg.name,
       extraOptions: optsPrice > 0 ? ['Cirage Pneus'] : [],
@@ -839,6 +840,7 @@ export function createInitialState(): ERPState {
         approvedLeaves: stApprovedLeaves,
         mode: 'MATIN_SOIR_ALTERNE',
         actorEmail: 'direction@lagunesclean.ci',
+        simulateAttendance: true,
       })
     );
   }
@@ -867,7 +869,16 @@ export function createInitialState(): ERPState {
   };
 }
 
-export function loadERPState(): ERPState {
+export function createProductionState(): ERPState {
+  const state = createInitialState();
+  state.tenants = []; state.stations = []; state.bays = []; state.washers = []; state.tickets = [];
+  state.cashSessions = []; state.cashLedger = []; state.inventory = []; state.inventoryConsumptions = [];
+  state.customers = []; state.auditLogs = []; state.smsConfigs = []; state.smsLogs = []; state.weeklyShifts = [];
+  state.leaveRequests = []; state.subscriptionPayments = []; state.idempotencyCache = {};
+  return state;
+}
+
+export function loadERPState(demo = true): ERPState {
   try {
     if (fs.existsSync(DATA_FILE)) {
       const raw = fs.readFileSync(DATA_FILE, 'utf-8');
@@ -876,7 +887,7 @@ export function loadERPState(): ERPState {
       const fresh = createInitialState();
 
       const hasArchived = parsed.cashSessions?.some((s) => s.id.startsWith('sess-arch-'));
-      if (!hasArchived) {
+      if (demo && !hasArchived) {
         const existingSessionIds = new Set((parsed.cashSessions ?? []).map((s) => s.id));
         const existingLedgerIds = new Set((parsed.cashLedger ?? []).map((l) => l.id));
         for (const s of fresh.cashSessions) {
@@ -892,19 +903,19 @@ export function loadERPState(): ERPState {
         dirty = true;
       }
 
-      if (!Array.isArray(parsed.smsConfigs) || parsed.smsConfigs.length === 0) {
+      if (demo && (!Array.isArray(parsed.smsConfigs) || parsed.smsConfigs.length === 0)) {
         parsed.smsConfigs = fresh.smsConfigs;
         dirty = true;
       }
-      if (!Array.isArray(parsed.smsLogs)) {
+      if (demo && !Array.isArray(parsed.smsLogs)) {
         parsed.smsLogs = fresh.smsLogs;
         dirty = true;
       }
-      if (!Array.isArray(parsed.weeklyShifts) || parsed.weeklyShifts.length === 0) {
+      if (demo && (!Array.isArray(parsed.weeklyShifts) || parsed.weeklyShifts.length === 0)) {
         parsed.weeklyShifts = fresh.weeklyShifts;
         dirty = true;
       }
-      if (!Array.isArray(parsed.leaveRequests)) {
+      if (demo && !Array.isArray(parsed.leaveRequests)) {
         parsed.leaveRequests = fresh.leaveRequests;
         dirty = true;
       }
@@ -920,6 +931,10 @@ export function loadERPState(): ERPState {
         }
       }
 
+      if (!Array.isArray(parsed.smsConfigs)) parsed.smsConfigs = [];
+      if (!Array.isArray(parsed.smsLogs)) parsed.smsLogs = [];
+      if (!Array.isArray(parsed.weeklyShifts)) parsed.weeklyShifts = [];
+      if (!Array.isArray(parsed.leaveRequests)) parsed.leaveRequests = [];
       if (dirty) {
         saveERPState(parsed);
       }
@@ -928,7 +943,7 @@ export function loadERPState(): ERPState {
   } catch (err) {
     console.error('Erreur lecture etat ERP v2:', err);
   }
-  const initial = createInitialState();
+  const initial = demo ? createInitialState() : createProductionState();
   saveERPState(initial);
   return initial;
 }

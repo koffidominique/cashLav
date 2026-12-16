@@ -21,19 +21,22 @@ import type {
   WasherTeamRole,
   WorkspaceSnapshot,
 } from '../types/erp.ts';
+import { refreshAuth, storedAuth } from './auth.ts';
 
 export interface SessionContext {
   tenantId: string;
   stationId: string;
   actorRole: UserRole;
   actorEmail: string;
+  authMode?: 'demo' | 'supabase';
 }
 
 const CACHE_KEY_PREFIX = 'washflow_workspace_cache_v2_';
+function cacheKey(tenantId:string,stationId:string):string { const email=storedAuth()?.email; return `${CACHE_KEY_PREFIX}${tenantId}_${stationId}${email ? `_secure_${email}` : ''}`; }
 
 export function getCachedWorkspace(tenantId: string, stationId: string): WorkspaceSnapshot | null {
   try {
-    const raw = localStorage.getItem(`${CACHE_KEY_PREFIX}${tenantId}_${stationId}`);
+    const raw = localStorage.getItem(cacheKey(tenantId,stationId));
     return raw ? (JSON.parse(raw) as WorkspaceSnapshot) : null;
   } catch {
     return null;
@@ -43,7 +46,7 @@ export function getCachedWorkspace(tenantId: string, stationId: string): Workspa
 export function setCachedWorkspace(snapshot: WorkspaceSnapshot): void {
   try {
     localStorage.setItem(
-      `${CACHE_KEY_PREFIX}${snapshot.tenant.id}_${snapshot.activeStationId}`,
+      cacheKey(snapshot.tenant.id,snapshot.activeStationId),
       JSON.stringify(snapshot)
     );
   } catch {
@@ -87,18 +90,24 @@ async function request<T>(
     'Content-Type': 'application/json',
     'x-tenant-id': ctx.tenantId,
     'x-station-id': ctx.stationId,
-    'x-actor-role': ctx.actorRole,
-    'x-actor-email': ctx.actorEmail,
   };
+  const auth = storedAuth();
+  if (auth?.accessToken) headers.Authorization = `Bearer ${auth.accessToken}`;
+  if (ctx.authMode !== 'supabase' && !auth?.accessToken) {
+    headers['x-actor-role'] = ctx.actorRole;
+    headers['x-actor-email'] = ctx.actorEmail;
+  }
   if (options.idempotencyKey) {
     headers['Idempotency-Key'] = options.idempotencyKey;
   }
 
-  const res = await fetch(url, {
-    method: options.method ?? 'GET',
-    headers,
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-  });
+  const fetchOptions = { method: options.method ?? 'GET', headers, body: options.body !== undefined ? JSON.stringify(options.body) : undefined };
+  let res = await fetch(url, fetchOptions);
+  if (res.status === 401 && auth?.refreshToken) {
+    const refreshed = await refreshAuth();
+    if (refreshed) { headers.Authorization = `Bearer ${refreshed.accessToken}`; res = await fetch(url, fetchOptions); }
+    else window.dispatchEvent(new Event('ivoirewash-auth-expired'));
+  }
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {

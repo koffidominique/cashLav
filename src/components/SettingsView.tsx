@@ -30,6 +30,7 @@ import {
   formatFCFA,
   VEHICLE_CATEGORY_LABELS,
   type SmsGatewayProvider,
+  type SmsMessageLog,
   type UserRole,
   type VehicleCategory,
   type WorkspaceSnapshot,
@@ -83,7 +84,7 @@ interface SettingsViewProps {
     clientName?: string;
     customMessage?: string;
     triggerType?: 'MANUAL_RESEND' | 'GATEWAY_TEST';
-  }) => Promise<void>;
+  }) => Promise<SmsMessageLog>;
   onResetDemo: () => Promise<void>;
 }
 

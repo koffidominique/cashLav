@@ -15,6 +15,7 @@ import {
   formatFCFA,
   SMS_PROVIDER_LABELS,
   type SmsGatewayProvider,
+  type SmsMessageLog,
   type UserRole,
   type WorkspaceSnapshot,
 } from '../types/erp.ts';
@@ -36,7 +37,7 @@ interface SmsGatewaySettingsPanelProps {
     clientName?: string;
     customMessage?: string;
     triggerType?: 'MANUAL_RESEND' | 'GATEWAY_TEST';
-  }) => Promise<void>;
+  }) => Promise<SmsMessageLog>;
 }
 
 const PROVIDERS: SmsGatewayProvider[] = [
@@ -121,13 +122,14 @@ export const SmsGatewaySettingsPanel: React.FC<SmsGatewaySettingsPanelProps> = (
     setStatusNotice('');
     setErrorNotice('');
     try {
-      await onSendSms({
+      const log = await onSendSms({
         recipientPhone: testPhone.trim(),
         clientName: testClient.trim() || 'Test Client',
         customMessage: previewText,
         triggerType: 'GATEWAY_TEST',
       });
-      setStatusNotice(`SMS de test routé vers ${testPhone.trim()} via ${SMS_PROVIDER_LABELS[provider]}.`);
+      if (log.status === 'FAILED') setErrorNotice(`Échec simulé : ${log.errorReason || log.deliveryReceiptCode}`);
+      else setStatusNotice(`SMS simulé livré à ${log.recipientPhone} via ${SMS_PROVIDER_LABELS[provider]}.`);
     } catch (err) {
       setErrorNotice(err instanceof Error ? err.message : 'Erreur envoi SMS test');
     } finally {
@@ -141,12 +143,13 @@ export const SmsGatewaySettingsPanel: React.FC<SmsGatewaySettingsPanelProps> = (
     setStatusNotice('');
     setErrorNotice('');
     try {
-      await onSendSms({
+      const log = await onSendSms({
         ticketId,
         recipientPhone,
         triggerType: 'MANUAL_RESEND',
       });
-      setStatusNotice(`SMS renvoyé vers ${recipientPhone ?? 'le client'}.`);
+      if (log.status === 'FAILED') setErrorNotice(`Échec simulé : ${log.errorReason || log.deliveryReceiptCode}`);
+      else setStatusNotice(`SMS simulé renvoyé vers ${log.recipientPhone}.`);
     } catch (err) {
       setErrorNotice(err instanceof Error ? err.message : 'Erreur renvoi SMS');
     } finally {
@@ -184,7 +187,7 @@ export const SmsGatewaySettingsPanel: React.FC<SmsGatewaySettingsPanelProps> = (
                 <span>Passerelle SMS automatique · Côte d’Ivoire (+225)</span>
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Déclenchement automatique dès qu’un véhicule passe au statut « Prêt à encaisser »
+                Simulation locale · aucun SMS réel. Déclenchement dès le statut « Prêt à encaisser ».
               </p>
             </div>
             <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer">

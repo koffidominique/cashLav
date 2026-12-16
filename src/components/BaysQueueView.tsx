@@ -71,6 +71,8 @@ export const BaysQueueView: React.FC<BaysQueueViewProps> = ({
     setSmsBusyId(ticketId);
     try {
       await onSendSms(ticketId);
+    } catch {
+      // The parent displays the API error.
     } finally {
       setSmsBusyId(null);
     }
@@ -84,6 +86,8 @@ export const BaysQueueView: React.FC<BaysQueueViewProps> = ({
     setBusyId(ticketId);
     try {
       await onTransitionStatus(ticketId, payload);
+    } catch {
+      // The parent displays the API error.
     } finally {
       setBusyId(null);
     }
@@ -117,6 +121,7 @@ export const BaysQueueView: React.FC<BaysQueueViewProps> = ({
             const washer = activeTicket?.washerId
               ? workspace.washers.find((w) => w.id === activeTicket.washerId)
               : undefined;
+            const activeSms = activeTicket ? workspace.smsLogs.find((m) => m.ticketId === activeTicket.id) : undefined;
 
             return (
               <motion.div
@@ -174,6 +179,10 @@ export const BaysQueueView: React.FC<BaysQueueViewProps> = ({
                         {TICKET_STATUS_LABELS[activeTicket.status]}
                         {washer ? ` · ${washer.fullName}` : ''}
                       </div>
+                      {activeTicket.status === 'FINITION' && <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className={activeSms?.status === 'FAILED' ? 'text-rose-500' : activeSms?.status === 'DELIVERED' ? 'text-emerald-500' : 'text-slate-400'}>{activeSms?.status === 'FAILED' ? `Échec SMS (${activeSms.deliveryReceiptCode})` : activeSms?.status === 'DELIVERED' ? `SMS simulé livré (${activeSms.carrierLabel})` : 'SMS non envoyé'}</span>
+                        <button type="button" disabled={!isOnline || smsBusyId === activeTicket.id} onClick={() => handleManualSms(activeTicket.id)} className="inline-flex items-center gap-1 text-cyan-500 hover:underline disabled:opacity-45"><Send className="w-3 h-3" />{smsBusyId === activeTicket.id ? 'Envoi…' : 'Renvoyer'}</button>
+                      </div>}
                     </div>
                   ) : (
                     <div className="mt-6 text-xs text-slate-500 dark:text-slate-400">
