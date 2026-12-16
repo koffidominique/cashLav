@@ -2,8 +2,8 @@
 -- Baseline — tables, contraintes, index et triggers
 -- Extrait de la base Supabase "erpLav" (projet slnebsvuynumpeflnlkd)
 -- le 2026-12-16. Ne pas modifier à la main : régénérer depuis la base.
--- 52 tables, 246 contraintes, 130 index (dont 58 non adossés à une contrainte),
--- 2 triggers de table.
+-- 52 tables, 248 contraintes (dont 116 clés étrangères), 130 index
+-- (dont 58 non adossés à une contrainte), 2 triggers de table.
 -- ============================================================================
 
 -- ----------------------------------------------------------------------------
@@ -831,6 +831,7 @@ ALTER TABLE public.erp_memberships DROP CONSTRAINT IF EXISTS erp_memberships_use
 
 ALTER TABLE public.idempotency_records DROP CONSTRAINT IF EXISTS idempotency_records_tenant_id_fkey, ADD CONSTRAINT idempotency_records_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES tenants(id);
 
+ALTER TABLE public.inventory_consumptions DROP CONSTRAINT IF EXISTS inventory_consumptions_inventory_item_id_fkey, ADD CONSTRAINT inventory_consumptions_inventory_item_id_fkey FOREIGN KEY (inventory_item_id) REFERENCES inventory_items(id);
 ALTER TABLE public.inventory_consumptions DROP CONSTRAINT IF EXISTS inventory_consumptions_order_id_fkey, ADD CONSTRAINT inventory_consumptions_order_id_fkey FOREIGN KEY (order_id) REFERENCES wash_orders(id) ON DELETE CASCADE;
 ALTER TABLE public.inventory_consumptions DROP CONSTRAINT IF EXISTS inventory_consumptions_station_id_fkey, ADD CONSTRAINT inventory_consumptions_station_id_fkey FOREIGN KEY (station_id) REFERENCES stations(id);
 ALTER TABLE public.inventory_consumptions DROP CONSTRAINT IF EXISTS inventory_consumptions_tenant_id_fkey, ADD CONSTRAINT inventory_consumptions_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES tenants(id);
