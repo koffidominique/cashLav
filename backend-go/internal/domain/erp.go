@@ -42,27 +42,29 @@ type WashBay struct {
 }
 
 type ServicePackage struct {
-	ID              string                 `json:"id"`
-	Name            string                 `json:"name"`
-	Description     string                 `json:"description"`
-	DurationMinutes int                    `json:"duration_minutes"`
-	CommissionRate  float64                `json:"commission_rate"`
+	ID              string                  `json:"id"`
+	Name            string                  `json:"name"`
+	Description     string                  `json:"description"`
+	DurationMinutes int                     `json:"duration_minutes"`
+	CommissionRate  float64                 `json:"commission_rate"`
 	PricesFCFA      map[VehicleCategory]int `json:"prices_fcfa"`
-	ShampooML       int                    `json:"shampoo_ml"`
-	WaxML           int                    `json:"wax_ml"`
-	RimCleanerML    int                    `json:"rim_cleaner_ml"`
+	ShampooML       int                     `json:"shampoo_ml"`
+	WaxML           int                     `json:"wax_ml"`
+	RimCleanerML    int                     `json:"rim_cleaner_ml"`
 }
 
 type Washer struct {
-	ID             string `json:"id"`
-	FullName       string `json:"full_name"`
-	Phone          string `json:"phone"`
-	Specialty      string `json:"specialty"`
-	Status         string `json:"status"` // DISPONIBLE, EN_POSTE, REPOS
-	DailyAdvances  int    `json:"daily_advances_fcfa"`
+	ID            string `json:"id"`
+	FullName      string `json:"full_name"`
+	Phone         string `json:"phone"`
+	Specialty     string `json:"specialty"`
+	Status        string `json:"status"` // DISPONIBLE, EN_POSTE, REPOS
+	DailyAdvances int    `json:"daily_advances_fcfa"`
 }
 
 type WashTicket struct {
+	TenantID           string          `json:"tenant_id,omitempty"`
+	StationID          string          `json:"station_id,omitempty"`
 	ID                 string          `json:"id"`
 	TicketNumber       string          `json:"ticket_number"`
 	LicensePlate       string          `json:"license_plate"`
@@ -121,14 +123,14 @@ type InventoryItem struct {
 }
 
 type CustomerLoyalty struct {
-	LicensePlate string    `json:"license_plate"`
-	ClientName   string    `json:"client_name"`
-	ClientPhone  string    `json:"client_phone"`
-	VehicleModel string    `json:"vehicle_model"`
+	LicensePlate string          `json:"license_plate"`
+	ClientName   string          `json:"client_name"`
+	ClientPhone  string          `json:"client_phone"`
+	VehicleModel string          `json:"vehicle_model"`
 	Category     VehicleCategory `json:"category"`
-	WashCount    int       `json:"wash_count"`
-	TotalSpent   int       `json:"total_spent_fcfa"`
-	LastVisitAt  time.Time `json:"last_visit_at"`
+	WashCount    int             `json:"wash_count"`
+	TotalSpent   int             `json:"total_spent_fcfa"`
+	LastVisitAt  time.Time       `json:"last_visit_at"`
 }
 
 // CanTransition enforces strict ERP state machine transitions.

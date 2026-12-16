@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/ivoirewash/erp-backend/internal/auth"
 	"github.com/ivoirewash/erp-backend/internal/domain"
 )
 
@@ -88,7 +89,9 @@ func (s *CarWashService) CreateTicket(ctx context.Context, in CreateTicketInput)
 	}
 
 	ticketID := uuid.NewString()
+	identity, _ := auth.FromContext(ctx)
 	ticket := &domain.WashTicket{
+		TenantID: identity.TenantID, StationID: identity.StationID,
 		ID:               ticketID,
 		TicketNumber:     fmt.Sprintf("IW-%s", strings.ToUpper(ticketID[:6])),
 		LicensePlate:     plate,

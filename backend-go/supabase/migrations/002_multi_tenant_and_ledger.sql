@@ -121,14 +121,18 @@ ALTER TABLE cash_ledger_entries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE inventory_consumptions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE idempotency_records ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS tenant_isolation_stations ON stations;
 CREATE POLICY tenant_isolation_stations ON stations
   USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
 
+DROP POLICY IF EXISTS tenant_isolation_ledger ON cash_ledger_entries;
 CREATE POLICY tenant_isolation_ledger ON cash_ledger_entries
   USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
 
+DROP POLICY IF EXISTS tenant_isolation_consumptions ON inventory_consumptions;
 CREATE POLICY tenant_isolation_consumptions ON inventory_consumptions
   USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
 
+DROP POLICY IF EXISTS tenant_isolation_idempotency ON idempotency_records;
 CREATE POLICY tenant_isolation_idempotency ON idempotency_records
   USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);

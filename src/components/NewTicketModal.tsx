@@ -111,6 +111,9 @@ export const NewTicketModal: React.FC<NewTicketModalProps> = ({
       setError('Veuillez saisir la plaque d’immatriculation.');
       return;
     }
+    if (clientPhone.trim() && clientPhone.trim() !== '+225' && !/^(?:\+?225|00225)?(?:01|05|07)\d{8}$/.test(clientPhone.replace(/[\s().-]/g, ''))) {
+      setError('Numéro mobile CI invalide : 10 chiffres, préfixes 01, 05 ou 07.'); return;
+    }
     setError('');
     setSubmitting(true);
     try {

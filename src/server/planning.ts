@@ -7,6 +7,12 @@ import type {
   WeeklyShiftAssignment,
 } from '../types/erp.ts';
 
+export function isValidISODate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) return false;
+  const date = new Date(`${value}T12:00:00.000Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
 export function getMondayISO(dateInput: Date | string = new Date()): string {
   const d =
     typeof dateInput === 'string' ? new Date(`${dateInput.slice(0, 10)}T12:00:00.000Z`) : new Date(dateInput);
@@ -87,7 +93,7 @@ export function applyLeaveToWeeklyShifts(
   if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) return 0;
 
   const nowIso = new Date().toISOString();
-  const maxDays = 31;
+  const maxDays = 366;
   for (let offset = 0; offset < maxDays; offset++) {
     const curMs = startMs + offset * 86400 * 1000;
     if (curMs > endMs) break;
@@ -109,6 +115,7 @@ export function applyLeaveToWeeklyShifts(
     if (existing) {
       existing.shiftType = shiftType;
       existing.attendance = 'CONGE';
+      existing.checkInTime = undefined;
       existing.startTime = '00:00';
       existing.endTime = '00:00';
       existing.note = leave.reason;
@@ -147,6 +154,7 @@ export function generateWeeklyRotationForStation(params: {
   mode: 'MATIN_SOIR_ALTERNE' | 'EQUIPE_CONTINU';
   actorEmail: string;
   todayISO?: string;
+  simulateAttendance?: boolean;
 }): WeeklyShiftAssignment[] {
   const weekDates = buildWeekDates(params.weekStartISO);
   const monday = weekDates[0].dateISO;
@@ -193,6 +201,7 @@ export function generateWeeklyRotationForStation(params: {
       let checkInTime: string | undefined;
 
       if (
+        params.simulateAttendance &&
         day.dateISO <= todayISO &&
         shiftType !== 'REPOS_HEBDO' &&
         shiftType !== 'CONGE_ANNUEL' &&

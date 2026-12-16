@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import express from 'express';
 import http from 'http';
 import path from 'path';
@@ -16,12 +17,14 @@ import {
   saveERPState,
   updatePlanEntitlements,
 } from './src/server/store.ts';
+import { authConfigured, authMode, scopeIdentity, supabaseAuthRequest, verifySupabaseToken, type AuthIdentity } from './src/server/auth.ts';
 import {
   applyLeaveToWeeklyShifts,
   buildWeekDates,
   generateWeeklyRotationForStation,
   getMondayISO,
   getShiftDefaultWindow,
+  isValidISODate,
 } from './src/server/planning.ts';
 import {
   createDefaultSmsConfig,
@@ -62,11 +65,12 @@ interface SSEClient {
 
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT || 3000);
 
   app.use(express.json({ limit: '1mb' }));
 
-  let state = loadERPState();
+  const mode = authMode();
+  let state = loadERPState(mode === 'demo');
   const sseClients: SSEClient[] = [];
 
   function broadcastEvent(tenantId: string, eventName: string, payload: Record<string, unknown>) {
@@ -78,9 +82,10 @@ async function startServer() {
     }
   }
 
-  function buildWorkspaceSnapshot(tenantId: string, requestedStationId?: string): WorkspaceSnapshot {
+  function buildWorkspaceSnapshot(tenantId: string, requestedStationId?: string, identity?: AuthIdentity): WorkspaceSnapshot {
     const { tenant, plan } = getTenantAndPlan(state, tenantId);
-    const tenantStations = state.stations.filter((s) => s.tenantId === tenantId);
+    const allowed = identity && identity.actorRole !== 'SUPERADMIN' ? (identity.stationIds.length ? identity.stationIds : identity.stationId ? [identity.stationId] : []) : [];
+    const tenantStations = state.stations.filter((s) => s.tenantId === tenantId && (!allowed.length || allowed.includes(s.id)));
     const activeStation =
       tenantStations.find((s) => s.id === requestedStationId) ?? tenantStations[0];
     if (!activeStation) {
@@ -139,8 +144,14 @@ async function startServer() {
   }
 
   function getContext(req: express.Request) {
+    const identity = (req as express.Request & { authIdentity?: AuthIdentity }).authIdentity;
+    if (mode === 'supabase') {
+      if (!identity) throw new Error('Authentification JWT requise.');
+      const scope = scopeIdentity(identity, String(req.header('x-tenant-id') || req.query.tenantId || ''), String(req.header('x-station-id') || (req.query.stationId === 'ALL' ? '' : req.query.stationId) || ''));
+      return { tenantId: scope.tenantId, stationId: scope.stationId, actorRole: identity.actorRole, actorEmail: identity.email, idempotencyKey: req.header('idempotency-key') || '' };
+    }
     const tenantId = String(req.header('x-tenant-id') || req.query.tenantId || 'tenant-lagunes');
-    const stationId = String(req.header('x-station-id') || req.query.stationId || '');
+    const stationId = String(req.header('x-station-id') || (req.query.stationId === 'ALL' ? '' : req.query.stationId) || '');
     const actorRole = (req.header('x-actor-role') || 'TENANT_ADMIN') as UserRole;
     const actorEmail = String(req.header('x-actor-email') || 'gerant@lagunesclean.ci');
     const idempotencyKey = req.header('idempotency-key') || '';
@@ -168,12 +179,72 @@ async function startServer() {
     };
   }
 
+  function cookieToken(req: express.Request): string | undefined {
+    const raw = req.header('cookie') || '';
+    return raw.split(';').map((p) => p.trim()).find((p) => p.startsWith('erp_session='))?.slice('erp_session='.length);
+  }
+  function setSessionCookie(req: express.Request, res: express.Response, token: string, expiresAt?: number) {
+    const secure = req.secure || req.header('x-forwarded-proto') === 'https' || process.env.APP_URL?.startsWith('https://');
+    res.cookie('erp_session', token, { httpOnly: true, sameSite: 'lax', secure: Boolean(secure), path: '/', ...(expiresAt ? { expires: new Date(expiresAt * 1000) } : {}) });
+  }
+  function sessionPayload(data: Record<string, any>, identity: AuthIdentity) {
+    return { accessToken: data.access_token, refreshToken: data.refresh_token, expiresAt: data.expires_at || Math.floor(Date.now()/1000) + Number(data.expires_in || 3600), email: identity.email, tenantId: identity.tenantId, stationId: identity.stationId, actorRole: identity.actorRole };
+  }
+  function ensureIdentityWorkspace(identity: AuthIdentity) {
+    if (!identity.tenantId || !identity.stationId) return;
+    if (!state.tenants.some((t) => t.id === identity.tenantId)) {
+      const planCode = ['STARTER','BUSINESS','ENTERPRISE'].includes(identity.planCode || '') ? identity.planCode as PlanCode : 'STARTER';
+      state.tenants.push({ id: identity.tenantId, name: identity.tenantName || 'Entreprise', slug: identity.tenantId, planCode, status: 'ACTIVE', ownerEmail: identity.email, subscriptionEndsAt: new Date(Date.now()+30*86400000).toISOString(), createdAt: new Date().toISOString() });
+    }
+    if (!state.stations.some((s) => s.id === identity.stationId && s.tenantId === identity.tenantId)) {
+      state.stations.push({ id: identity.stationId, tenantId: identity.tenantId, code: identity.stationCode || 'ST-1', name: identity.stationName || 'Station', commune: identity.commune || '', isActive: true, createdAt: new Date().toISOString() });
+    }
+  }
+
+  app.get('/api/v1/auth/config', (_req,res) => res.json({ mode, configured: mode === 'demo' || authConfigured() }));
+  app.post('/api/v1/auth/login', async (req,res) => {
+    if (mode !== 'supabase') { res.status(400).json({ error: 'Mode démonstration actif.' }); return; }
+    const { email,password } = req.body as { email?: string; password?: string };
+    if (!email || !password) { res.status(400).json({ error: 'E-mail et mot de passe requis.' }); return; }
+    const result = await supabaseAuthRequest('token?grant_type=password',{ email,password });
+    if (result.status >= 400 || !result.data.access_token) { res.status(result.status >= 400 ? result.status : 401).json({ error: result.data.error_description || result.data.msg || result.data.error || 'Identifiants invalides.' }); return; }
+    try { const identity=await verifySupabaseToken(result.data.access_token); const session=sessionPayload(result.data,identity); setSessionCookie(req,res,session.accessToken,session.expiresAt); ensureIdentityWorkspace(identity); saveERPState(state); res.json({ session }); }
+    catch (err) { res.status(403).json({ error: err instanceof Error ? err.message : 'Accès ERP non attribué.' }); }
+  });
+  app.post('/api/v1/auth/refresh', async (req,res) => {
+    if (mode !== 'supabase') { res.status(400).json({ error: 'Mode démonstration actif.' }); return; }
+    const { refreshToken } = req.body as { refreshToken?: string };
+    if (!refreshToken) { res.status(400).json({ error: 'Refresh token requis.' }); return; }
+    const result=await supabaseAuthRequest('token?grant_type=refresh_token',{ refresh_token:refreshToken });
+    if (result.status >= 400 || !result.data.access_token) { res.status(401).json({ error: 'Session expirée.' }); return; }
+    try { const identity=await verifySupabaseToken(result.data.access_token); const session=sessionPayload(result.data,identity); setSessionCookie(req,res,session.accessToken,session.expiresAt); res.json({ session }); }
+    catch { res.status(401).json({ error:'Session invalide.' }); }
+  });
+  app.post('/api/v1/auth/logout', async (req,res) => { const token=req.header('authorization')?.replace(/^Bearer /i,'') || cookieToken(req); if(mode==='supabase' && token) await supabaseAuthRequest('logout',{},token); res.clearCookie('erp_session',{path:'/'}); res.json({ok:true}); });
+  app.get('/api/v1/auth/session', async (req,res) => { const token=req.header('authorization')?.replace(/^Bearer /i,'') || cookieToken(req) || ''; let identity=(req as express.Request & {authIdentity?:AuthIdentity}).authIdentity; if (!identity && token) { try { identity=await verifySupabaseToken(token); } catch { identity=undefined; } } if(!identity) { res.status(401).json({error:'Session requise.'}); return; } const parts=token.split('.'); let expiresAt=0; try { expiresAt=JSON.parse(Buffer.from(parts[1],'base64url').toString()).exp || 0; } catch {} setSessionCookie(req,res,token,expiresAt); res.json({session:{accessToken:token,refreshToken:'',expiresAt,email:identity.email,tenantId:identity.tenantId,stationId:identity.stationId,actorRole:identity.actorRole}}); });
+
+  app.use('/api/v1', async (req,res,next) => {
+    if (mode === 'demo' || req.path.startsWith('/auth/') || req.path === '/version') { next(); return; }
+    if (!authConfigured() && !process.env.SUPABASE_JWT_SECRET) { res.status(503).json({error:'Supabase Auth non configuré.'}); return; }
+    const token=req.header('authorization')?.replace(/^Bearer /i,'') || (req.path==='/events' ? cookieToken(req) : undefined);
+    if (!token) { res.status(401).json({error:'Authentification JWT requise.'}); return; }
+    let identity: AuthIdentity;
+    try { identity=await verifySupabaseToken(token); } catch (err) { res.status(401).json({error:err instanceof Error ? err.message : 'JWT invalide.'}); return; }
+    (req as express.Request & {authIdentity?:AuthIdentity}).authIdentity=identity;
+    if (req.path!='/reset-demo' && !req.path.startsWith('/superadmin/')) {
+      try { const scope=scopeIdentity(identity,String(req.header('x-tenant-id') || req.query.tenantId || ''),String(req.header('x-station-id') || (req.query.stationId === 'ALL' ? '' : req.query.stationId) || '')); if(scope.tenantId && scope.stationId) ensureIdentityWorkspace(identity); }
+      catch(err) { res.status(403).json({error:err instanceof Error ? err.message : 'Accès non autorisé.'}); return; }
+    }
+    next();
+  });
+
   // Health & Version
   app.get('/health', (_req, res) => {
     res.json({ status: 'ok', version: '2.0.0', currency: 'FCFA', paymentMode: 'CASH_ONLY' });
   });
   app.get('/ready', (_req, res) => {
-    res.json({ ready: true, tenantsCount: state.tenants.length });
+    if (mode === 'supabase' && !authConfigured()) { res.status(503).json({ready:false,auth:'not_configured'}); return; }
+    res.json({ ready: true, tenantsCount: state.tenants.length, auth: mode });
   });
   app.get('/api/v1/version', (_req, res) => {
     res.json({ name: 'WashFlow ERP', version: '2.0.0', currency: 'XOF' });
@@ -181,7 +252,9 @@ async function startServer() {
 
   // Real-Time Server-Sent Events stream (isolated by tenantId)
   app.get('/api/v1/events', (req, res) => {
-    const tenantId = String(req.query.tenantId || 'tenant-lagunes');
+    const identity = (req as express.Request & {authIdentity?:AuthIdentity}).authIdentity;
+    const tenantId = mode === 'supabase' ? (identity?.tenantId || String(req.query.tenantId || '')) : String(req.query.tenantId || 'tenant-lagunes');
+    if (mode === 'supabase' && (!tenantId || (identity?.actorRole !== 'SUPERADMIN' && req.query.tenantId && req.query.tenantId !== identity?.tenantId))) { res.status(403).json({error:'Entreprise non autorisée'}); return; }
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
@@ -206,7 +279,7 @@ async function startServer() {
   app.get('/api/v1/workspace', (req, res) => {
     try {
       const { tenantId, stationId } = getContext(req);
-      const snapshot = buildWorkspaceSnapshot(tenantId, stationId || undefined);
+      const snapshot = buildWorkspaceSnapshot(tenantId, stationId || undefined, (req as express.Request & { authIdentity?: AuthIdentity }).authIdentity);
       res.json(snapshot);
     } catch (err) {
       res.status(404).json({ error: err instanceof Error ? err.message : 'Workspace introuvable' });
@@ -216,25 +289,31 @@ async function startServer() {
   // Server-authoritative event-sourced analytics
   app.get('/api/v1/analytics/overview', (req, res) => {
     try {
-      const { tenantId } = getContext(req);
+      const { tenantId, stationId, actorRole } = getContext(req);
       const { plan } = getTenantAndPlan(state, tenantId);
-      const rawStation = String(req.query.stationId || 'ALL');
+      const requestedStation = String(req.query.stationId || 'ALL');
+      const identity = (req as express.Request & { authIdentity?: AuthIdentity }).authIdentity;
+      const restricted = mode === 'supabase' && (actorRole === 'CASHIER' || actorRole === 'STATION_MANAGER') && Boolean(identity?.stationId && !identity.stationIds.length);
+      const allowed = mode === 'supabase' && identity && actorRole !== 'SUPERADMIN' ? (identity.stationIds.length ? identity.stationIds : identity.stationId ? [identity.stationId] : undefined) : undefined;
+      const rawStation = restricted ? stationId : requestedStation;
+      if (mode === 'supabase' && requestedStation !== 'ALL' && requestedStation !== stationId && !identity?.stationIds.includes(requestedStation) && actorRole !== 'SUPERADMIN') { res.status(403).json({error:'Station non autorisée.'}); return; }
       const period = (String(req.query.period || '7d') as 'today' | '7d' | '30d');
 
       if (rawStation === 'ALL' && !plan.entitlements.allowCrossStationAnalytics) {
         // Fallback to first station if plan doesn't entitle cross-station consolidated view
-        const firstStation = state.stations.find((s) => s.tenantId === tenantId);
+        const firstStation = state.stations.find((s) => s.tenantId === tenantId && (!allowed || allowed.includes(s.id)));
         const overview = computeAnalyticsOverview(
           state,
           tenantId,
           firstStation?.id ?? 'ALL',
-          period
+          period,
+          allowed
         );
         res.json(overview);
         return;
       }
 
-      const overview = computeAnalyticsOverview(state, tenantId, rawStation, period);
+      const overview = computeAnalyticsOverview(state, tenantId, rawStation, period, allowed);
       res.json(overview);
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Erreur analytique' });
@@ -299,7 +378,7 @@ async function startServer() {
 
       saveERPState(state);
       broadcastEvent(tenantId, 'erp_updated', { type: 'station_created', stationId });
-      res.status(201).json({ station: newStation, workspace: buildWorkspaceSnapshot(tenantId, stationId) });
+      res.status(201).json({ station: newStation, workspace: buildWorkspaceSnapshot(tenantId, stationId, (req as express.Request & { authIdentity?: AuthIdentity }).authIdentity) });
     } catch (err) {
       res.status(403).json({ error: err instanceof Error ? err.message : 'Erreur création station' });
     }
@@ -441,7 +520,7 @@ async function startServer() {
 
       const responsePayload = {
         ticket,
-        workspace: buildWorkspaceSnapshot(tenantId, stationId),
+        workspace: buildWorkspaceSnapshot(tenantId, stationId, (req as express.Request & { authIdentity?: AuthIdentity }).authIdentity),
       };
       saveIdempotency(tenantId, idempotencyKey, 'POST /api/v1/orders', responsePayload);
       saveERPState(state);
@@ -472,6 +551,13 @@ async function startServer() {
         cancelReason?: string;
       };
 
+      if (ticket.status === status) {
+        const existing = status === 'FINITION' || status === 'PRET_A_ENCAISSER'
+          ? state.smsLogs.find((m) => m.tenantId === tenantId && m.stationId === stationId && m.ticketId === ticket.id && m.triggerType === 'AUTO_VEHICLE_READY')
+          : undefined;
+        res.json({ ticket, smsLog: existing ?? null, workspace: buildWorkspaceSnapshot(tenantId, stationId, (req as express.Request & { authIdentity?: AuthIdentity }).authIdentity) });
+        return;
+      }
       if (!canTransitionTicket(ticket.status, status)) {
         res.status(409).json({ error: `Transition ${ticket.status} → ${status} interdite.` });
         return;
@@ -523,10 +609,11 @@ async function startServer() {
         ticket.cancelReason = cancelReason || 'Annulé par opérateur';
       }
 
+      const previousStatus = ticket.status;
       ticket.status = status;
 
       let smsLog: SmsMessageLog | null = null;
-      if (status === 'PRET_A_ENCAISSER') {
+      if (status === 'FINITION' || (status === 'PRET_A_ENCAISSER' && previousStatus === 'EN_LAVAGE')) {
         const { actorEmail, actorRole } = getContext(req);
         let smsConfig = state.smsConfigs.find((c) => c.tenantId === tenantId);
         if (!smsConfig) {
@@ -534,13 +621,10 @@ async function startServer() {
           state.smsConfigs.push(smsConfig);
         }
         const station = state.stations.find((s) => s.id === stationId && s.tenantId === tenantId);
-        const alreadySentAuto = state.smsLogs.some(
-          (m) =>
-            m.tenantId === tenantId &&
-            m.ticketId === ticket.id &&
-            m.triggerType === 'AUTO_VEHICLE_READY' &&
-            m.status === 'DELIVERED'
+        const alreadySentAuto = state.smsLogs.find(
+          (m) => m.tenantId === tenantId && m.stationId === stationId && m.ticketId === ticket.id && m.triggerType === 'AUTO_VEHICLE_READY'
         );
+        if (alreadySentAuto) smsLog = alreadySentAuto;
         if (smsConfig.enabled && station && !alreadySentAuto) {
           const messageBody = renderVehicleReadySms(smsConfig.templateText, {
             clientName: ticket.clientName,
@@ -575,7 +659,7 @@ async function startServer() {
 
       saveERPState(state);
       broadcastEvent(tenantId, 'erp_updated', { type: 'order_status', stationId });
-      res.json({ ticket, smsLog, workspace: buildWorkspaceSnapshot(tenantId, stationId) });
+      res.json({ ticket, smsLog, workspace: buildWorkspaceSnapshot(tenantId, stationId, (req as express.Request & { authIdentity?: AuthIdentity }).authIdentity) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erreur statut commande' });
     }
@@ -640,7 +724,7 @@ async function startServer() {
         details: `Fond initial ${floatAmount} FCFA`,
       });
 
-      const payload = { session, workspace: buildWorkspaceSnapshot(tenantId, stationId) };
+      const payload = { session, workspace: buildWorkspaceSnapshot(tenantId, stationId, (req as express.Request & { authIdentity?: AuthIdentity }).authIdentity) };
       saveIdempotency(tenantId, idempotencyKey, 'POST /api/v1/cash/open', payload);
       saveERPState(state);
       broadcastEvent(tenantId, 'erp_updated', { type: 'cash_opened', stationId });
@@ -810,7 +894,7 @@ async function startServer() {
       const responsePayload = {
         ticket,
         ledgerEntry,
-        workspace: buildWorkspaceSnapshot(tenantId, stationId),
+        workspace: buildWorkspaceSnapshot(tenantId, stationId, (req as express.Request & { authIdentity?: AuthIdentity }).authIdentity),
       };
       saveIdempotency(tenantId, idempotencyKey, 'POST /api/v1/cash/payments', responsePayload);
       saveERPState(state);
@@ -909,7 +993,7 @@ async function startServer() {
 
       const responsePayload = {
         refundEntry,
-        workspace: buildWorkspaceSnapshot(tenantId, stationId),
+        workspace: buildWorkspaceSnapshot(tenantId, stationId, (req as express.Request & { authIdentity?: AuthIdentity }).authIdentity),
       };
       saveIdempotency(tenantId, idempotencyKey, 'POST /api/v1/cash/refunds', responsePayload);
       saveERPState(state);
@@ -975,7 +1059,7 @@ async function startServer() {
         details: `-${amt} FCFA (${category}) : ${description.trim()}`,
       });
 
-      const responsePayload = { entry, workspace: buildWorkspaceSnapshot(tenantId, stationId) };
+      const responsePayload = { entry, workspace: buildWorkspaceSnapshot(tenantId, stationId, (req as express.Request & { authIdentity?: AuthIdentity }).authIdentity) };
       saveIdempotency(tenantId, idempotencyKey, 'POST /api/v1/cash/expenses', responsePayload);
       saveERPState(state);
       broadcastEvent(tenantId, 'erp_updated', { type: 'expense_recorded', stationId });
@@ -1095,7 +1179,7 @@ async function startServer() {
 
       const responsePayload = {
         entries: createdEntries,
-        workspace: buildWorkspaceSnapshot(tenantId, stationId),
+        workspace: buildWorkspaceSnapshot(tenantId, stationId, (req as express.Request & { authIdentity?: AuthIdentity }).authIdentity),
       };
       saveIdempotency(tenantId, idempotencyKey, 'POST /api/v1/cash/washer-payouts', responsePayload);
       saveERPState(state);
@@ -1155,7 +1239,7 @@ async function startServer() {
         details: `Théorique ${session.expectedCashFCFA} · Compté ${counted} · Écart ${session.varianceFCFA} FCFA`,
       });
 
-      const payload = { session, workspace: buildWorkspaceSnapshot(tenantId, stationId) };
+      const payload = { session, workspace: buildWorkspaceSnapshot(tenantId, stationId, (req as express.Request & { authIdentity?: AuthIdentity }).authIdentity) };
       saveIdempotency(tenantId, idempotencyKey, 'POST /api/v1/cash/close', payload);
       saveERPState(state);
       broadcastEvent(tenantId, 'erp_updated', { type: 'cash_closed', stationId });
@@ -1219,7 +1303,7 @@ async function startServer() {
       bay.status = req.body.status as BayStatus;
       saveERPState(state);
       broadcastEvent(tenantId, 'erp_updated', { type: 'bay_updated', stationId });
-      res.json({ bay, workspace: buildWorkspaceSnapshot(tenantId, stationId) });
+      res.json({ bay, workspace: buildWorkspaceSnapshot(tenantId, stationId, (req as express.Request & { authIdentity?: AuthIdentity }).authIdentity) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erreur baie' });
     }
@@ -1257,7 +1341,7 @@ async function startServer() {
       state.washers.push(washer);
       saveERPState(state);
       broadcastEvent(tenantId, 'erp_updated', { type: 'washer_created', stationId });
-      res.status(201).json({ washer, workspace: buildWorkspaceSnapshot(tenantId, stationId) });
+      res.status(201).json({ washer, workspace: buildWorkspaceSnapshot(tenantId, stationId, (req as express.Request & { authIdentity?: AuthIdentity }).authIdentity) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erreur ajout laveur' });
     }
@@ -1276,7 +1360,7 @@ async function startServer() {
       }
       washer.status = req.body.status as WasherStatus;
       saveERPState(state);
-      res.json({ washer, workspace: buildWorkspaceSnapshot(tenantId, stationId) });
+      res.json({ washer, workspace: buildWorkspaceSnapshot(tenantId, stationId, (req as express.Request & { authIdentity?: AuthIdentity }).authIdentity) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erreur statut laveur' });
     }
@@ -1321,13 +1405,15 @@ async function startServer() {
       });
       saveERPState(state);
       broadcastEvent(tenantId, 'erp_updated', { type: 'washer_role_updated', stationId });
-      res.json({ washer, workspace: buildWorkspaceSnapshot(tenantId, stationId) });
+      res.json({ washer, workspace: buildWorkspaceSnapshot(tenantId, stationId, (req as express.Request & { authIdentity?: AuthIdentity }).authIdentity) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erreur mise à jour rôle' });
     }
   });
 
   // ================= CÔTE D'IVOIRE SMS GATEWAY APIs =================
+  app.get('/api/v1/sms/config', (req,res) => { try { const {tenantId,stationId}=getContext(req); const ws=buildWorkspaceSnapshot(tenantId,stationId,(req as express.Request & {authIdentity?:AuthIdentity}).authIdentity); res.json(ws.smsConfig); } catch(err) { res.status(400).json({error:err instanceof Error?err.message:'Configuration SMS indisponible'}); } });
+  app.get('/api/v1/sms/logs', (req,res) => { try { const {tenantId,stationId}=getContext(req); const ws=buildWorkspaceSnapshot(tenantId,stationId,(req as express.Request & {authIdentity?:AuthIdentity}).authIdentity); res.json(ws.smsLogs); } catch(err) { res.status(400).json({error:err instanceof Error?err.message:'Journal SMS indisponible'}); } });
   app.put('/api/v1/sms/config', (req, res) => {
     try {
       const { tenantId, stationId, actorEmail, actorRole } = getContext(req);
@@ -1372,6 +1458,7 @@ async function startServer() {
         config.senderId = senderId.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 11).toUpperCase() || 'IVOIREWASH';
       }
       if (typeof templateText === 'string' && templateText.trim()) {
+        if (templateText.trim().length > 500) { res.status(400).json({ error: 'Le modèle SMS ne doit pas dépasser 500 caractères.' }); return; }
         config.templateText = templateText.trim();
       }
       if (typeof costPerSmsFCFA === 'number' && Number.isFinite(costPerSmsFCFA)) {
@@ -1395,7 +1482,7 @@ async function startServer() {
       });
       saveERPState(state);
       broadcastEvent(tenantId, 'erp_updated', { type: 'sms_config_updated', stationId });
-      res.json({ smsConfig: config, workspace: buildWorkspaceSnapshot(tenantId, stationId) });
+      res.json({ smsConfig: config, workspace: buildWorkspaceSnapshot(tenantId, stationId, (req as express.Request & { authIdentity?: AuthIdentity }).authIdentity) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erreur configuration SMS' });
     }
@@ -1425,6 +1512,9 @@ async function startServer() {
         triggerType?: 'MANUAL_RESEND' | 'GATEWAY_TEST';
       };
 
+      if (triggerType && triggerType !== 'MANUAL_RESEND' && triggerType !== 'GATEWAY_TEST') {
+        res.status(400).json({ error: 'Type d’envoi SMS invalide.' }); return;
+      }
       let smsLog: SmsMessageLog;
       if (ticketId) {
         const ticket = state.tickets.find(
@@ -1433,6 +1523,9 @@ async function startServer() {
         if (!ticket) {
           res.status(404).json({ error: 'Ticket introuvable pour envoi SMS.' });
           return;
+        }
+        if (ticket.status !== 'FINITION' && ticket.status !== 'PRET_A_ENCAISSER' && ticket.status !== 'PAYE_ESPECES') {
+          res.status(409).json({ error: 'Le véhicule doit être prêt avant de notifier le client.' }); return;
         }
         const messageBody =
           customMessage?.trim() ||
@@ -1486,13 +1579,15 @@ async function startServer() {
       });
       saveERPState(state);
       broadcastEvent(tenantId, 'erp_updated', { type: 'sms_sent', stationId });
-      res.status(201).json({ smsLog, workspace: buildWorkspaceSnapshot(tenantId, stationId) });
+      res.status(201).json({ smsLog, workspace: buildWorkspaceSnapshot(tenantId, stationId, (req as express.Request & { authIdentity?: AuthIdentity }).authIdentity) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erreur envoi SMS' });
     }
   });
 
   // ================= WEEKLY PLANNING, ATTENDANCE & LEAVES APIs =================
+  app.get('/api/v1/planning/shifts', (req,res) => { try { const {tenantId,stationId}=getContext(req); const ws=buildWorkspaceSnapshot(tenantId,stationId,(req as express.Request & {authIdentity?:AuthIdentity}).authIdentity); const week=String(req.query.weekStartISO||''); if(week && !isValidISODate(week)) { res.status(400).json({error:'Semaine invalide'}); return; } res.json(week?ws.weeklyShifts.filter(s=>s.weekStartISO===getMondayISO(week)):ws.weeklyShifts); } catch(err) { res.status(400).json({error:err instanceof Error?err.message:'Planning indisponible'}); } });
+  app.get('/api/v1/planning/leaves', (req,res) => { try { const {tenantId,stationId}=getContext(req); const ws=buildWorkspaceSnapshot(tenantId,stationId,(req as express.Request & {authIdentity?:AuthIdentity}).authIdentity); res.json(ws.leaveRequests); } catch(err) { res.status(400).json({error:err instanceof Error?err.message:'Congés indisponibles'}); } });
   app.put('/api/v1/planning/shifts', (req, res) => {
     try {
       const { tenantId, stationId, actorEmail, actorRole } = getContext(req);
@@ -1513,11 +1608,20 @@ async function startServer() {
         res.status(404).json({ error: 'Laveur ou chef d’équipe introuvable sur cette station.' });
         return;
       }
-      if (!dateISO || !/^\d{4}-\d{2}-\d{2}$/.test(dateISO)) {
+      if (!isValidISODate(dateISO)) {
         res.status(400).json({ error: 'Date planning invalide (YYYY-MM-DD attendu).' });
         return;
       }
 
+      if (!['MATIN','APRES_MIDI','JOURNEE','REPOS_HEBDO','CONGE_ANNUEL','ABSENCE_JUSTIFIEE','ABSENCE_INJUSTIFIEE'].includes(shiftType)) {
+        res.status(400).json({ error: 'Créneau invalide.' }); return;
+      }
+      if (attendance && !['PLANIFIE','PRESENT','EN_RETARD','ABSENT','CONGE'].includes(attendance)) {
+        res.status(400).json({ error: 'Statut de présence invalide.' }); return;
+      }
+      if (checkInTime && !/^([01]\d|2[0-3]):[0-5]\d$/.test(checkInTime)) {
+        res.status(400).json({ error: 'Heure de pointage invalide (HH:MM).' }); return;
+      }
       const weekStartISO = getMondayISO(dateISO);
       const dayIndex = buildWeekDates(weekStartISO).findIndex((d) => d.dateISO === dateISO);
       const win = getShiftDefaultWindow(shiftType);
@@ -1578,7 +1682,7 @@ async function startServer() {
       });
       saveERPState(state);
       broadcastEvent(tenantId, 'erp_updated', { type: 'planning_updated', stationId });
-      res.json({ assignment, workspace: buildWorkspaceSnapshot(tenantId, stationId) });
+      res.json({ assignment, workspace: buildWorkspaceSnapshot(tenantId, stationId, (req as express.Request & { authIdentity?: AuthIdentity }).authIdentity) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erreur planning' });
     }
@@ -1597,6 +1701,8 @@ async function startServer() {
         mode?: 'MATIN_SOIR_ALTERNE' | 'EQUIPE_CONTINU';
       };
 
+      if (weekStartISO && !isValidISODate(weekStartISO)) { res.status(400).json({ error: 'Date de semaine invalide.' }); return; }
+      if (mode && mode !== 'MATIN_SOIR_ALTERNE' && mode !== 'EQUIPE_CONTINU') { res.status(400).json({ error: 'Mode de rotation invalide.' }); return; }
       const normalizedMonday = getMondayISO(weekStartISO || new Date());
       const stWashers = state.washers.filter(
         (w) => w.tenantId === tenantId && w.stationId === stationId
@@ -1605,10 +1711,8 @@ async function startServer() {
         (lv) => lv.tenantId === tenantId && lv.stationId === stationId && lv.status === 'APPROUVE'
       );
 
-      // Remove existing shifts for this station + week before regenerating cleanly
-      state.weeklyShifts = state.weeklyShifts.filter(
-        (s) => !(s.tenantId === tenantId && s.stationId === stationId && s.weekStartISO === normalizedMonday)
-      );
+      const previous = state.weeklyShifts.filter((s) => s.tenantId === tenantId && s.stationId === stationId && s.weekStartISO === normalizedMonday);
+      state.weeklyShifts = state.weeklyShifts.filter((s) => !(s.tenantId === tenantId && s.stationId === stationId && s.weekStartISO === normalizedMonday));
 
       const generated = generateWeeklyRotationForStation({
         tenantId,
@@ -1619,6 +1723,15 @@ async function startServer() {
         mode: mode === 'EQUIPE_CONTINU' ? 'EQUIPE_CONTINU' : 'MATIN_SOIR_ALTERNE',
         actorEmail,
       });
+      for (const shift of generated) {
+        const existing = previous.find((s) => s.washerId === shift.washerId && s.dateISO === shift.dateISO);
+        if (existing && !['CONGE_ANNUEL','ABSENCE_JUSTIFIEE'].includes(shift.shiftType) && (existing.attendance === 'PRESENT' || existing.attendance === 'EN_RETARD' || existing.attendance === 'ABSENT')) {
+          shift.attendance = existing.attendance;
+          shift.checkInTime = existing.checkInTime;
+          if (existing.shiftType === 'ABSENCE_INJUSTIFIEE') shift.shiftType = existing.shiftType;
+          if (existing.note) shift.note = existing.note;
+        }
+      }
       state.weeklyShifts.push(...generated);
 
       appendAuditLog(state, {
@@ -1633,7 +1746,7 @@ async function startServer() {
       broadcastEvent(tenantId, 'erp_updated', { type: 'planning_rotated', stationId });
       res.status(201).json({
         generatedCount: generated.length,
-        workspace: buildWorkspaceSnapshot(tenantId, stationId),
+        workspace: buildWorkspaceSnapshot(tenantId, stationId, (req as express.Request & { authIdentity?: AuthIdentity }).authIdentity),
       });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erreur génération rotation' });
@@ -1659,9 +1772,17 @@ async function startServer() {
         res.status(404).json({ error: 'Employé introuvable sur cette station.' });
         return;
       }
-      if (!startDateISO || !endDateISO || endDateISO < startDateISO || !reason?.trim()) {
-        res.status(400).json({ error: 'Dates de congé valides et motif obligatoire requis.' });
-        return;
+      if (!isValidISODate(startDateISO) || !isValidISODate(endDateISO) || endDateISO < startDateISO || !reason?.trim()) {
+        res.status(400).json({ error: 'Dates de congé valides et motif obligatoire requis.' }); return;
+      }
+      if ((new Date(endDateISO).getTime() - new Date(startDateISO).getTime()) / 86400000 >= 366) {
+        res.status(400).json({ error: 'Un congé ne peut pas dépasser 366 jours.' }); return;
+      }
+      if (leaveType && !['CONGE_ANNUEL','PERMISSION_EXCEPTIONNELLE','MALADIE','REPOS_COMPENSATEUR'].includes(leaveType)) {
+        res.status(400).json({ error: 'Type de congé invalide.' }); return;
+      }
+      if (state.leaveRequests.some((lv) => lv.tenantId === tenantId && lv.stationId === stationId && lv.washerId === washerId && lv.status !== 'REFUSE' && lv.startDateISO <= endDateISO && lv.endDateISO >= startDateISO)) {
+        res.status(409).json({ error: 'Une demande en attente ou approuvée existe déjà sur cette période.' }); return;
       }
 
       const leave: StaffLeaveRequest = {
@@ -1688,7 +1809,7 @@ async function startServer() {
       });
       saveERPState(state);
       broadcastEvent(tenantId, 'erp_updated', { type: 'leave_created', stationId });
-      res.status(201).json({ leave, workspace: buildWorkspaceSnapshot(tenantId, stationId) });
+      res.status(201).json({ leave, workspace: buildWorkspaceSnapshot(tenantId, stationId, (req as express.Request & { authIdentity?: AuthIdentity }).authIdentity) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erreur demande congé' });
     }
@@ -1716,6 +1837,7 @@ async function startServer() {
         return;
       }
 
+      if (leave.status !== 'EN_ATTENTE') { res.status(409).json({ error: 'Cette demande a déjà été traitée.' }); return; }
       leave.status = status;
       leave.reviewedBy = actorEmail;
       if (status === 'APPROUVE') {
@@ -1732,7 +1854,7 @@ async function startServer() {
       });
       saveERPState(state);
       broadcastEvent(tenantId, 'erp_updated', { type: 'leave_reviewed', stationId });
-      res.json({ leave, workspace: buildWorkspaceSnapshot(tenantId, stationId) });
+      res.json({ leave, workspace: buildWorkspaceSnapshot(tenantId, stationId, (req as express.Request & { authIdentity?: AuthIdentity }).authIdentity) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erreur validation congé' });
     }
@@ -1792,7 +1914,7 @@ async function startServer() {
         recalculateSessionFromLedger(session, state.cashLedger);
       }
 
-      const payload = { item, workspace: buildWorkspaceSnapshot(tenantId, stationId) };
+      const payload = { item, workspace: buildWorkspaceSnapshot(tenantId, stationId, (req as express.Request & { authIdentity?: AuthIdentity }).authIdentity) };
       saveIdempotency(tenantId, idempotencyKey, 'POST /api/v1/inventory/restock', payload);
       saveERPState(state);
       broadcastEvent(tenantId, 'erp_updated', { type: 'inventory_restocked', stationId });
@@ -1858,7 +1980,7 @@ async function startServer() {
         stationId,
         itemId: item.id,
       });
-      res.json({ item, workspace: buildWorkspaceSnapshot(tenantId, stationId) });
+      res.json({ item, workspace: buildWorkspaceSnapshot(tenantId, stationId, (req as express.Request & { authIdentity?: AuthIdentity }).authIdentity) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erreur sortie stock' });
     }
@@ -1899,7 +2021,7 @@ async function startServer() {
       });
       saveERPState(state);
       broadcastEvent(tenantId, 'erp_updated', { type: 'inventory_threshold_updated', stationId });
-      res.json({ item, workspace: buildWorkspaceSnapshot(tenantId, stationId) });
+      res.json({ item, workspace: buildWorkspaceSnapshot(tenantId, stationId, (req as express.Request & { authIdentity?: AuthIdentity }).authIdentity) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erreur seuil stock' });
     }
@@ -1963,7 +2085,7 @@ async function startServer() {
       });
       saveERPState(state);
       broadcastEvent(tenantId, 'erp_updated', { type: 'settings_updated', stationId });
-      res.json({ workspace: buildWorkspaceSnapshot(tenantId, stationId) });
+      res.json({ workspace: buildWorkspaceSnapshot(tenantId, stationId, (req as express.Request & { authIdentity?: AuthIdentity }).authIdentity) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erreur paramètres' });
     }
@@ -2009,7 +2131,7 @@ async function startServer() {
       });
       saveERPState(state);
       broadcastEvent(tenantId, 'erp_updated', { type: 'bay_created', stationId });
-      res.status(201).json({ bay, workspace: buildWorkspaceSnapshot(tenantId, stationId) });
+      res.status(201).json({ bay, workspace: buildWorkspaceSnapshot(tenantId, stationId, (req as express.Request & { authIdentity?: AuthIdentity }).authIdentity) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erreur création baie' });
     }
@@ -2044,7 +2166,7 @@ async function startServer() {
       });
       saveERPState(state);
       broadcastEvent(tenantId, 'erp_updated', { type: 'bay_updated', stationId });
-      res.json({ bay, workspace: buildWorkspaceSnapshot(tenantId, stationId) });
+      res.json({ bay, workspace: buildWorkspaceSnapshot(tenantId, stationId, (req as express.Request & { authIdentity?: AuthIdentity }).authIdentity) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erreur modification baie' });
     }
@@ -2111,7 +2233,7 @@ async function startServer() {
       });
       saveERPState(state);
       broadcastEvent('*', 'erp_updated', { type: 'tariffs_updated', tenantId });
-      res.json({ workspace: buildWorkspaceSnapshot(tenantId, stationId) });
+      res.json({ workspace: buildWorkspaceSnapshot(tenantId, stationId, (req as express.Request & { authIdentity?: AuthIdentity }).authIdentity) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erreur mise à jour tarifs' });
     }
@@ -2119,7 +2241,7 @@ async function startServer() {
 
   // ================= SUPERADMIN SAAS PORTAL APIs =================
   function requireSuperAdmin(req: express.Request, res: express.Response): boolean {
-    const role = req.header('x-actor-role');
+    const role = mode === 'supabase' ? (req as express.Request & { authIdentity?: AuthIdentity }).authIdentity?.actorRole : req.header('x-actor-role');
     if (role !== 'SUPERADMIN') {
       res.status(403).json({ error: 'Accès réservé au SuperAdmin WashFlow.' });
       return false;
@@ -2164,7 +2286,7 @@ async function startServer() {
       };
       const updated = updatePlanEntitlements(state, code, monthlyPriceFCFA, entitlements);
       appendAuditLog(state, {
-        actorEmail: req.header('x-actor-email') || 'superadmin@washflow.ci',
+        actorEmail: (mode === 'supabase' ? (req as express.Request & { authIdentity?: AuthIdentity }).authIdentity?.email : req.header('x-actor-email')) || 'superadmin@washflow.ci',
         actorRole: 'SUPERADMIN',
         action: 'PLAN_ENTITLEMENTS_UPDATED',
         details: `Plan ${code} mis à jour (${updated.monthlyPriceFCFA} FCFA, maxStations=${updated.entitlements.maxStations})`,
@@ -2235,7 +2357,7 @@ async function startServer() {
     appendAuditLog(state, {
       tenantId,
       stationId,
-      actorEmail: req.header('x-actor-email') || 'superadmin@washflow.ci',
+      actorEmail: (mode === 'supabase' ? (req as express.Request & { authIdentity?: AuthIdentity }).authIdentity?.email : req.header('x-actor-email')) || 'superadmin@washflow.ci',
       actorRole: 'SUPERADMIN',
       action: 'TENANT_CREATED',
       details: `Entreprise ${tenant.name} (${tenant.planCode}) créée avec station ${station.name}`,
@@ -2255,7 +2377,7 @@ async function startServer() {
     tenant.status = status;
     appendAuditLog(state, {
       tenantId: tenant.id,
-      actorEmail: req.header('x-actor-email') || 'superadmin@washflow.ci',
+      actorEmail: (mode === 'supabase' ? (req as express.Request & { authIdentity?: AuthIdentity }).authIdentity?.email : req.header('x-actor-email')) || 'superadmin@washflow.ci',
       actorRole: 'SUPERADMIN',
       action: status === 'SUSPENDED' ? 'TENANT_SUSPENDED' : 'TENANT_ACTIVATED',
       details: `Statut entreprise ${tenant.name} → ${status}`,
@@ -2280,7 +2402,7 @@ async function startServer() {
     tenant.planCode = planCode;
     appendAuditLog(state, {
       tenantId: tenant.id,
-      actorEmail: req.header('x-actor-email') || 'superadmin@washflow.ci',
+      actorEmail: (mode === 'supabase' ? (req as express.Request & { authIdentity?: AuthIdentity }).authIdentity?.email : req.header('x-actor-email')) || 'superadmin@washflow.ci',
       actorRole: 'SUPERADMIN',
       action: 'TENANT_PLAN_CHANGED',
       details: `Offre ${tenant.name} → ${planCode}`,
@@ -2311,7 +2433,7 @@ async function startServer() {
       amountFCFA: Math.round(Number(amountFCFA)),
       periodLabel: periodLabel.trim(),
       reference: reference.trim(),
-      recordedBy: req.header('x-actor-email') || 'superadmin@washflow.ci',
+      recordedBy: (mode === 'supabase' ? (req as express.Request & { authIdentity?: AuthIdentity }).authIdentity?.email : req.header('x-actor-email')) || 'superadmin@washflow.ci',
       paidAt: new Date().toISOString(),
     };
     state.subscriptionPayments.unshift(payment);
@@ -2333,6 +2455,7 @@ async function startServer() {
   });
 
   app.post('/api/v1/reset-demo', (_req, res) => {
+    if (mode === 'supabase') { res.status(403).json({error:'Réinitialisation de démonstration désactivée en mode sécurisé.'}); return; }
     state = createInitialState();
     saveERPState(state);
     res.json({ ok: true });

@@ -21,13 +21,14 @@ export function computeAnalyticsOverview(
   state: ERPState,
   tenantId: string,
   stationId: string | 'ALL',
-  period: 'today' | '7d' | '30d'
+  period: 'today' | '7d' | '30d',
+  allowedStationIds?: string[]
 ): AnalyticsOverview {
   const now = new Date();
-  const tenantStations = state.stations.filter((s) => s.tenantId === tenantId);
+  const tenantStations = state.stations.filter((s) => s.tenantId === tenantId && (!allowedStationIds || allowedStationIds.includes(s.id)));
   const scope: 'station' | 'tenant' = stationId === 'ALL' ? 'tenant' : 'station';
 
-  const matchesStation = (sid: string) => (stationId === 'ALL' ? true : sid === stationId);
+  const matchesStation = (sid: string) => (stationId === 'ALL' ? (!allowedStationIds || allowedStationIds.includes(sid)) : sid === stationId && (!allowedStationIds || allowedStationIds.includes(sid)));
 
   const ledgerInPeriod = state.cashLedger.filter(
     (e) =>

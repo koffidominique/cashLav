@@ -334,7 +334,7 @@ export const PlanningView: React.FC<PlanningViewProps> = ({
     try {
       await onGenerateRotation({ weekStartISO, mode: rotationMode });
       setFeedback(
-        `Rotation hebdomadaire générée pour la semaine du ${weekStartISO} (congés approuvés inclus).`
+        `Rotation hebdomadaire générée pour la semaine du ${weekStartISO} (congés et pointages existants conservés).`
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Erreur génération rotation');
@@ -382,6 +382,12 @@ export const PlanningView: React.FC<PlanningViewProps> = ({
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleRoleChange = async (washerId: string, payload: { teamRole?: WasherTeamRole; rotationGroup?: WasherRotationGroup }) => {
+    setErrorMsg('');
+    try { await onUpdateWasherRole(washerId, payload); }
+    catch (err) { setErrorMsg(err instanceof Error ? err.message : 'Erreur mise à jour rôle'); }
   };
 
   const handleReviewLeave = async (leaveId: string, status: 'APPROUVE' | 'REFUSE') => {
@@ -954,7 +960,7 @@ export const PlanningView: React.FC<PlanningViewProps> = ({
                     disabled={!canManagePlanning || !isOnline || busy}
                     value={w.teamRole ?? 'LAVEUR'}
                     onChange={(e) =>
-                      onUpdateWasherRole(w.id, { teamRole: e.target.value as WasherTeamRole })
+                      handleRoleChange(w.id, { teamRole: e.target.value as WasherTeamRole })
                     }
                     className="min-h-[34px] rounded-lg bg-slate-50 dark:bg-[#0B0F17] erp-surface-sub px-2.5 text-[11px] font-medium text-slate-800 dark:text-slate-200 disabled:opacity-60"
                   >
@@ -965,7 +971,7 @@ export const PlanningView: React.FC<PlanningViewProps> = ({
                     disabled={!canManagePlanning || !isOnline || busy}
                     value={w.rotationGroup ?? 'EQUIPE_A'}
                     onChange={(e) =>
-                      onUpdateWasherRole(w.id, {
+                      handleRoleChange(w.id, {
                         rotationGroup: e.target.value as WasherRotationGroup,
                       })
                     }
