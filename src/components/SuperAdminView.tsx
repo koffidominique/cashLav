@@ -68,12 +68,12 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
   const [showNewTenant, setShowNewTenant] = useState(false);
   const [newTenantName, setNewTenantName] = useState('');
   const [newTenantEmail, setNewTenantEmail] = useState('');
-  const [newTenantPlan, setNewTenantPlan] = useState<PlanCode>('BUSINESS');
+  const [newTenantPlan, setNewTenantPlan] = useState<PlanCode>('PRO');
   const [newStationName, setNewStationName] = useState('');
   const [newCommune, setNewCommune] = useState('Abidjan · Plateau');
 
   const [payTenantId, setPayTenantId] = useState('');
-  const [payPlanCode, setPayPlanCode] = useState<PlanCode>('ENTERPRISE');
+  const [payPlanCode, setPayPlanCode] = useState<PlanCode>('PRO');
   const [payAmount, setPayAmount] = useState(160000);
   const [payPeriod, setPayPeriod] = useState('Décembre 2026');
   const [payRef, setPayRef] = useState('ESP-SAAS-');

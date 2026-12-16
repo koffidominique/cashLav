@@ -1,21 +1,35 @@
 import type {
+  AdminPlan,
   AnalyticsOverview,
   AttendanceState,
   BayStatus,
   CashClosuresHistoryResponse,
   CashDenominationCount,
+  BusinessVehicleCategory,
+  Customer,
   ExpenseCategory,
   LeaveType,
+  Member,
+  MemberPermission,
+  Permission,
   PlanCode,
   PlanEntitlements,
+  Role,
   ShiftType,
+  SubscriptionInfo,
   SmsGatewayProvider,
   SmsMessageLog,
+  Service,
   SuperAdminOverview,
+  SuperAdminTenant,
+  SupportTicket,
+  SubscriptionRequest,
   TenantStatus,
   TicketStatus,
   UserRole,
+  Vehicle,
   VehicleCategory,
+  WashOrder,
   WasherRotationGroup,
   WasherStatus,
   WasherTeamRole,
@@ -121,7 +135,7 @@ async function request<T>(
 
 export async function fetchWorkspace(ctx: SessionContext): Promise<WorkspaceSnapshot> {
   const qs = ctx.stationId ? `?stationId=${encodeURIComponent(ctx.stationId)}` : '';
-  const snapshot = await request<WorkspaceSnapshot>(`/api/v1/workspace${qs}`, ctx);
+  const snapshot = await request<WorkspaceSnapshot>(`/api/v1/app/workspace${qs}`, ctx);
   setCachedWorkspace(snapshot);
   return snapshot;
 }
@@ -132,7 +146,7 @@ export async function fetchAnalyticsOverview(
   period: 'today' | '7d' | '30d'
 ): Promise<AnalyticsOverview> {
   return request<AnalyticsOverview>(
-    `/api/v1/analytics/overview?stationId=${encodeURIComponent(stationScope)}&period=${period}`,
+    `/api/v1/app/analytics/overview?stationId=${encodeURIComponent(stationScope)}&period=${period}`,
     ctx
   );
 }
@@ -141,7 +155,7 @@ export async function createStation(
   ctx: SessionContext,
   payload: { name: string; commune: string; code?: string }
 ): Promise<WorkspaceSnapshot> {
-  const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/stations', ctx, {
+  const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/app/stations', ctx, {
     method: 'POST',
     body: payload,
     requireOnline: true,
@@ -165,7 +179,7 @@ export async function createOrder(
   },
   idempotencyKey: string
 ): Promise<WorkspaceSnapshot> {
-  const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/orders', ctx, {
+  const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/app/orders', ctx, {
     method: 'POST',
     body: payload,
     idempotencyKey,
@@ -181,7 +195,7 @@ export async function updateOrderStatus(
   payload: { status: TicketStatus; bayId?: string; washerId?: string; cancelReason?: string }
 ): Promise<{ workspace: WorkspaceSnapshot; smsLog?: SmsMessageLog | null }> {
   const res = await request<{ workspace: WorkspaceSnapshot; smsLog?: SmsMessageLog | null }>(
-    `/api/v1/orders/${ticketId}/status`,
+    `/api/v1/app/orders/${ticketId}/status`,
     ctx,
     { method: 'PATCH', body: payload, requireOnline: true }
   );
@@ -194,7 +208,7 @@ export async function recordCashPayment(
   payload: { ticketId: string; cashReceivedFCFA: number },
   idempotencyKey: string
 ): Promise<WorkspaceSnapshot> {
-  const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/cash/payments', ctx, {
+  const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/app/cash/payments', ctx, {
     method: 'POST',
     body: payload,
     idempotencyKey,
@@ -209,7 +223,7 @@ export async function recordCompensatingRefund(
   payload: { parentEntryId: string; amountFCFA: number; reason: string },
   idempotencyKey: string
 ): Promise<WorkspaceSnapshot> {
-  const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/cash/refunds', ctx, {
+  const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/app/cash/refunds', ctx, {
     method: 'POST',
     body: payload,
     idempotencyKey,
@@ -224,7 +238,7 @@ export async function openCashRegister(
   openingFloatFCFA: number,
   idempotencyKey: string
 ): Promise<WorkspaceSnapshot> {
-  const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/cash/open', ctx, {
+  const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/app/cash/open', ctx, {
     method: 'POST',
     body: { openingFloatFCFA },
     idempotencyKey,
@@ -244,7 +258,7 @@ export async function addCashExpense(
   },
   idempotencyKey: string
 ): Promise<WorkspaceSnapshot> {
-  const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/cash/expenses', ctx, {
+  const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/app/cash/expenses', ctx, {
     method: 'POST',
     body: payload,
     idempotencyKey,
@@ -267,7 +281,7 @@ export async function recordWasherPayouts(
   },
   idempotencyKey: string
 ): Promise<WorkspaceSnapshot> {
-  const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/cash/washer-payouts', ctx, {
+  const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/app/cash/washer-payouts', ctx, {
     method: 'POST',
     body: payload,
     idempotencyKey,
@@ -282,7 +296,7 @@ export async function closeCashRegister(
   payload: { countedCashFCFA?: number; denominations?: CashDenominationCount },
   idempotencyKey: string
 ): Promise<WorkspaceSnapshot> {
-  const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/cash/close', ctx, {
+  const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/app/cash/close', ctx, {
     method: 'POST',
     body: payload,
     idempotencyKey,
@@ -309,7 +323,7 @@ export async function fetchCashClosuresHistory(
   if (params.status) sp.set('status', params.status);
   if (params.onlyVariance) sp.set('onlyVariance', 'true');
   return request<CashClosuresHistoryResponse>(
-    `/api/v1/cash/closures-history?${sp.toString()}`,
+    `/api/v1/app/cash/closures-history?${sp.toString()}`,
     ctx
   );
 }
@@ -319,7 +333,7 @@ export async function updateBayStatus(
   bayId: string,
   status: BayStatus
 ): Promise<WorkspaceSnapshot> {
-  const res = await request<{ workspace: WorkspaceSnapshot }>(`/api/v1/bays/${bayId}`, ctx, {
+  const res = await request<{ workspace: WorkspaceSnapshot }>(`/api/v1/app/bays/${bayId}`, ctx, {
     method: 'PATCH',
     body: { status },
     requireOnline: true,
@@ -338,7 +352,7 @@ export async function createWasher(
     rotationGroup?: WasherRotationGroup;
   }
 ): Promise<WorkspaceSnapshot> {
-  const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/washers', ctx, {
+  const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/app/washers', ctx, {
     method: 'POST',
     body: payload,
     requireOnline: true,
@@ -353,7 +367,7 @@ export async function updateWasherStatus(
   status: WasherStatus
 ): Promise<WorkspaceSnapshot> {
   const res = await request<{ workspace: WorkspaceSnapshot }>(
-    `/api/v1/washers/${washerId}/status`,
+    `/api/v1/app/washers/${washerId}/status`,
     ctx,
     { method: 'PATCH', body: { status }, requireOnline: true }
   );
@@ -367,7 +381,7 @@ export async function updateWasherRole(
   payload: { teamRole?: WasherTeamRole; rotationGroup?: WasherRotationGroup }
 ): Promise<WorkspaceSnapshot> {
   const res = await request<{ workspace: WorkspaceSnapshot }>(
-    `/api/v1/washers/${washerId}/role`,
+    `/api/v1/app/washers/${washerId}/role`,
     ctx,
     { method: 'PATCH', body: payload, requireOnline: true }
   );
@@ -386,7 +400,7 @@ export async function updateSmsGatewayConfig(
     simulateFailureRatePercent?: number;
   }
 ): Promise<WorkspaceSnapshot> {
-  const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/sms/config', ctx, {
+  const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/app/sms/config', ctx, {
     method: 'PUT',
     body: payload,
     requireOnline: true,
@@ -406,7 +420,7 @@ export async function sendSmsNotification(
   }
 ): Promise<{ workspace: WorkspaceSnapshot; smsLog: SmsMessageLog }> {
   const res = await request<{ workspace: WorkspaceSnapshot; smsLog: SmsMessageLog }>(
-    '/api/v1/sms/send',
+    '/api/v1/app/sms/send',
     ctx,
     { method: 'POST', body: payload, requireOnline: true }
   );
@@ -425,7 +439,7 @@ export async function upsertWeeklyShift(
     note?: string;
   }
 ): Promise<WorkspaceSnapshot> {
-  const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/planning/shifts', ctx, {
+  const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/app/planning/shifts', ctx, {
     method: 'PUT',
     body: payload,
     requireOnline: true,
@@ -438,7 +452,7 @@ export async function generateWeeklyRotation(
   ctx: SessionContext,
   payload: { weekStartISO: string; mode: 'MATIN_SOIR_ALTERNE' | 'EQUIPE_CONTINU' }
 ): Promise<WorkspaceSnapshot> {
-  const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/planning/rotate', ctx, {
+  const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/app/planning/rotate', ctx, {
     method: 'POST',
     body: payload,
     requireOnline: true,
@@ -457,7 +471,7 @@ export async function createStaffLeave(
     reason: string;
   }
 ): Promise<WorkspaceSnapshot> {
-  const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/planning/leaves', ctx, {
+  const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/app/planning/leaves', ctx, {
     method: 'POST',
     body: payload,
     requireOnline: true,
@@ -472,7 +486,7 @@ export async function reviewStaffLeave(
   status: 'APPROUVE' | 'REFUSE'
 ): Promise<WorkspaceSnapshot> {
   const res = await request<{ workspace: WorkspaceSnapshot }>(
-    `/api/v1/planning/leaves/${leaveId}`,
+    `/api/v1/app/planning/leaves/${leaveId}`,
     ctx,
     { method: 'PATCH', body: { status }, requireOnline: true }
   );
@@ -487,7 +501,7 @@ export async function restockInventoryItem(
   idempotencyKey: string
 ): Promise<WorkspaceSnapshot> {
   const res = await request<{ workspace: WorkspaceSnapshot }>(
-    `/api/v1/inventory/${itemId}/restock`,
+    `/api/v1/app/inventory/${itemId}/restock`,
     ctx,
     { method: 'POST', body: payload, idempotencyKey, requireOnline: true }
   );
@@ -501,7 +515,7 @@ export async function consumeInventoryItem(
   payload: { quantityUsed: number; reason?: string }
 ): Promise<WorkspaceSnapshot> {
   const res = await request<{ workspace: WorkspaceSnapshot }>(
-    `/api/v1/inventory/${itemId}/consume`,
+    `/api/v1/app/inventory/${itemId}/consume`,
     ctx,
     { method: 'POST', body: payload, requireOnline: true }
   );
@@ -515,7 +529,7 @@ export async function updateInventoryThreshold(
   payload: { minThreshold: number }
 ): Promise<WorkspaceSnapshot> {
   const res = await request<{ workspace: WorkspaceSnapshot }>(
-    `/api/v1/inventory/${itemId}/threshold`,
+    `/api/v1/app/inventory/${itemId}/threshold`,
     ctx,
     { method: 'PATCH', body: payload, requireOnline: true }
   );
@@ -536,7 +550,7 @@ export async function updateCompanyStationSettings(
     defaultOpeningFloatFCFA?: number;
   }
 ): Promise<WorkspaceSnapshot> {
-  const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/settings/company', ctx, {
+  const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/app/settings/company', ctx, {
     method: 'PATCH',
     body: payload,
     requireOnline: true,
@@ -549,7 +563,7 @@ export async function createStationBay(
   ctx: SessionContext,
   payload: { name: string; bayType: string }
 ): Promise<WorkspaceSnapshot> {
-  const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/settings/bays', ctx, {
+  const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/app/settings/bays', ctx, {
     method: 'POST',
     body: payload,
     requireOnline: true,
@@ -563,7 +577,7 @@ export async function updateStationBayConfig(
   bayId: string,
   payload: { name: string; bayType: string }
 ): Promise<WorkspaceSnapshot> {
-  const res = await request<{ workspace: WorkspaceSnapshot }>(`/api/v1/settings/bays/${bayId}`, ctx, {
+  const res = await request<{ workspace: WorkspaceSnapshot }>(`/api/v1/app/settings/bays/${bayId}`, ctx, {
     method: 'PATCH',
     body: payload,
     requireOnline: true,
@@ -584,7 +598,7 @@ export async function updateTariffsSettings(
     options: Array<{ id: string; priceFCFA: number }>;
   }
 ): Promise<WorkspaceSnapshot> {
-  const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/settings/tariffs', ctx, {
+  const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/app/settings/tariffs', ctx, {
     method: 'PUT',
     body: payload,
     requireOnline: true,
@@ -594,7 +608,7 @@ export async function updateTariffsSettings(
 }
 
 export async function resetDemoData(ctx: SessionContext): Promise<void> {
-  await request<{ ok: boolean }>('/api/v1/reset-demo', ctx, {
+  await request<{ ok: boolean }>('/api/v1/app/reset-demo', ctx, {
     method: 'POST',
     requireOnline: true,
   });
@@ -602,7 +616,7 @@ export async function resetDemoData(ctx: SessionContext): Promise<void> {
 
 // SuperAdmin APIs
 export async function fetchSuperAdminOverview(ctx: SessionContext): Promise<SuperAdminOverview> {
-  return request<SuperAdminOverview>('/api/v1/superadmin/overview', ctx);
+  return request<SuperAdminOverview>('/api/v1/admin/overview', ctx);
 }
 
 export async function updatePlanConfig(
@@ -610,7 +624,7 @@ export async function updatePlanConfig(
   code: PlanCode,
   payload: { monthlyPriceFCFA: number; entitlements: PlanEntitlements }
 ): Promise<void> {
-  await request(`/api/v1/superadmin/plans/${code}`, ctx, {
+  await request(`/api/v1/admin/plans/${code}`, ctx, {
     method: 'PUT',
     body: payload,
     requireOnline: true,
@@ -627,7 +641,7 @@ export async function createTenantAdmin(
     initialCommune: string;
   }
 ): Promise<void> {
-  await request('/api/v1/superadmin/tenants', ctx, {
+  await request('/api/v1/admin/tenants', ctx, {
     method: 'POST',
     body: payload,
     requireOnline: true,
@@ -639,7 +653,7 @@ export async function setTenantStatus(
   tenantId: string,
   status: TenantStatus
 ): Promise<void> {
-  await request(`/api/v1/superadmin/tenants/${tenantId}/status`, ctx, {
+  await request(`/api/v1/admin/tenants/${tenantId}/status`, ctx, {
     method: 'PATCH',
     body: { status },
     requireOnline: true,
@@ -651,7 +665,7 @@ export async function setTenantPlan(
   tenantId: string,
   planCode: PlanCode
 ): Promise<void> {
-  await request(`/api/v1/superadmin/tenants/${tenantId}/plan`, ctx, {
+  await request(`/api/v1/admin/tenants/${tenantId}/plan`, ctx, {
     method: 'PATCH',
     body: { planCode },
     requireOnline: true,
@@ -668,7 +682,269 @@ export async function recordSubscriptionPayment(
     reference: string;
   }
 ): Promise<void> {
-  await request('/api/v1/superadmin/subscription-payments', ctx, {
+  await request('/api/v1/admin/subscription-payments', ctx, {
+    method: 'POST',
+    body: payload,
+    requireOnline: true,
+  });
+}
+
+// ---------- RBAC: membres ----------
+export async function listMembers(ctx: SessionContext): Promise<Member[]> {
+  return request<Member[]>('/api/v1/app/members', ctx);
+}
+
+export async function createMember(ctx: SessionContext, payload: { userId: string; role: string; status?: string }): Promise<{ ok: boolean; memberId: string }> {
+  return request<{ ok: boolean; memberId: string }>('/api/v1/app/members', ctx, {
+    method: 'POST',
+    body: payload,
+    requireOnline: true,
+  });
+}
+
+export async function updateMember(ctx: SessionContext, id: string, payload: { role?: string; status?: string }): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>(`/api/v1/app/members/${id}`, ctx, {
+    method: 'PATCH',
+    body: payload,
+    requireOnline: true,
+  });
+}
+
+export async function getMemberPermissions(ctx: SessionContext, id: string): Promise<MemberPermission[]> {
+  return request<MemberPermission[]>(`/api/v1/app/members/${id}/permissions`, ctx);
+}
+
+export async function updateMemberPermissions(ctx: SessionContext, id: string, payload: { permissions: Record<string, boolean> }): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>(`/api/v1/app/members/${id}/permissions`, ctx, {
+    method: 'PUT',
+    body: payload,
+    requireOnline: true,
+  });
+}
+
+// ---------- RBAC: permissions ----------
+export async function listPermissions(ctx: SessionContext): Promise<Permission[]> {
+  return request<Permission[]>('/api/v1/app/permissions', ctx);
+}
+
+// ---------- RBAC: rôles ----------
+export async function listRoles(ctx: SessionContext): Promise<Role[]> {
+  return request<Role[]>('/api/v1/app/roles', ctx);
+}
+
+export async function createRole(ctx: SessionContext, payload: { name: string; slug: string; description?: string }): Promise<{ ok: boolean; roleId: string }> {
+  return request<{ ok: boolean; roleId: string }>('/api/v1/app/roles', ctx, {
+    method: 'POST',
+    body: payload,
+    requireOnline: true,
+  });
+}
+
+// ---------- Catégories de véhicules ----------
+export async function listVehicleCategories(ctx: SessionContext): Promise<BusinessVehicleCategory[]> {
+  return request<BusinessVehicleCategory[]>('/api/v1/app/vehicle-categories', ctx);
+}
+
+export async function createVehicleCategory(ctx: SessionContext, payload: { name: string; slug: string; description?: string; displayOrder?: number }): Promise<{ ok: boolean; id: string }> {
+  return request<{ ok: boolean; id: string }>('/api/v1/app/vehicle-categories', ctx, {
+    method: 'POST',
+    body: payload,
+    requireOnline: true,
+  });
+}
+
+export async function updateVehicleCategory(ctx: SessionContext, id: string, payload: { name?: string; description?: string; displayOrder?: number; isActive?: boolean }): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>(`/api/v1/app/vehicle-categories/${id}`, ctx, {
+    method: 'PATCH',
+    body: payload,
+    requireOnline: true,
+  });
+}
+
+// ---------- Prestations ----------
+export async function listServices(ctx: SessionContext): Promise<Service[]> {
+  return request<Service[]>('/api/v1/app/services', ctx);
+}
+
+export async function createService(ctx: SessionContext, payload: { categoryId?: string; name: string; description?: string; durationMinutes?: number; commissionRate?: number; shampooMl?: number; waxMl?: number; rimCleanerMl?: number; displayOrder?: number }): Promise<{ ok: boolean; id: string }> {
+  return request<{ ok: boolean; id: string }>('/api/v1/app/services', ctx, {
+    method: 'POST',
+    body: payload,
+    requireOnline: true,
+  });
+}
+
+export async function updateService(ctx: SessionContext, id: string, payload: { name?: string; description?: string; durationMinutes?: number; commissionRate?: number; shampooMl?: number; waxMl?: number; rimCleanerMl?: number; displayOrder?: number; isActive?: boolean }): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>(`/api/v1/app/services/${id}`, ctx, {
+    method: 'PATCH',
+    body: payload,
+    requireOnline: true,
+  });
+}
+
+// ---------- Clients ----------
+export async function listCustomers(ctx: SessionContext): Promise<Customer[]> {
+  return request<Customer[]>('/api/v1/app/customers', ctx);
+}
+
+export async function createCustomer(ctx: SessionContext, payload: { name: string; phone: string; email?: string; address?: string; vehiclePlate?: string; vehicleModel?: string; category?: string }): Promise<{ ok: boolean; id: string }> {
+  return request<{ ok: boolean; id: string }>('/api/v1/app/customers', ctx, {
+    method: 'POST',
+    body: payload,
+    requireOnline: true,
+  });
+}
+
+export async function updateCustomer(ctx: SessionContext, id: string, payload: { name?: string; phone?: string; email?: string; address?: string; vehiclePlate?: string; vehicleModel?: string; category?: string }): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>(`/api/v1/app/customers/${id}`, ctx, {
+    method: 'PATCH',
+    body: payload,
+    requireOnline: true,
+  });
+}
+
+// ---------- Véhicules ----------
+export async function listVehicles(ctx: SessionContext): Promise<Vehicle[]> {
+  return request<Vehicle[]>('/api/v1/app/vehicles', ctx);
+}
+
+export async function createVehicle(ctx: SessionContext, payload: { customerId?: string; licensePlate: string; model: string; categoryId?: string }): Promise<{ ok: boolean; id: string }> {
+  return request<{ ok: boolean; id: string }>('/api/v1/app/vehicles', ctx, {
+    method: 'POST',
+    body: payload,
+    requireOnline: true,
+  });
+}
+
+export async function updateVehicle(ctx: SessionContext, id: string, payload: { licensePlate?: string; model?: string; categoryId?: string; isActive?: boolean }): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>(`/api/v1/app/vehicles/${id}`, ctx, {
+    method: 'PATCH',
+    body: payload,
+    requireOnline: true,
+  });
+}
+
+// ---------- Commandes de lavage ----------
+export async function listWashOrders(ctx: SessionContext): Promise<WashOrder[]> {
+  return request<WashOrder[]>('/api/v1/app/wash-orders', ctx);
+}
+
+export async function createWashOrder(ctx: SessionContext, payload: { customerId?: string; vehicleId?: string; licensePlate: string; vehicleModel: string; category: string; serviceId?: string; basePriceFCFA: number; optionsPriceFCFA?: number; discountFCFA?: number }): Promise<{ ok: boolean; id: string; orderNumber: string; totalFCFA: number }> {
+  return request<{ ok: boolean; id: string; orderNumber: string; totalFCFA: number }>('/api/v1/app/wash-orders', ctx, {
+    method: 'POST',
+    body: payload,
+    requireOnline: true,
+  });
+}
+
+export async function updateWashOrder(ctx: SessionContext, id: string, payload: { status?: TicketStatus; bayId?: string; washerId?: string }): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>(`/api/v1/app/wash-orders/${id}`, ctx, {
+    method: 'PATCH',
+    body: payload,
+    requireOnline: true,
+  });
+}
+
+// ---------- Abonnement client ----------
+export async function getSubscription(ctx: SessionContext): Promise<SubscriptionInfo> {
+  return request<SubscriptionInfo>('/api/v1/app/subscription', ctx);
+}
+
+export async function createSubscriptionRequest(ctx: SessionContext, payload: { planCode: PlanCode; amountFCFA: number; periodLabel: string; reference: string }): Promise<{ ok: boolean; requestId: string }> {
+  return request<{ ok: boolean; requestId: string }>('/api/v1/app/subscription/requests', ctx, {
+    method: 'POST',
+    body: payload,
+    requireOnline: true,
+  });
+}
+
+export async function createSubscriptionRenewalRequest(ctx: SessionContext, payload: { planCode: PlanCode; amountFCFA: number; periodLabel: string; reference: string }): Promise<{ ok: boolean; requestId: string }> {
+  return request<{ ok: boolean; requestId: string }>('/api/v1/app/subscription/renewal-requests', ctx, {
+    method: 'POST',
+    body: payload,
+    requireOnline: true,
+  });
+}
+
+export async function createSubscriptionUpgradeRequest(ctx: SessionContext, payload: { planCode: PlanCode; amountFCFA: number; periodLabel: string; reference: string }): Promise<{ ok: boolean; requestId: string }> {
+  return request<{ ok: boolean; requestId: string }>('/api/v1/app/subscription/upgrade-requests', ctx, {
+    method: 'POST',
+    body: payload,
+    requireOnline: true,
+  });
+}
+
+// ---------- SuperAdmin ----------
+export async function adminListTenants(ctx: SessionContext): Promise<SuperAdminTenant[]> {
+  return request<SuperAdminTenant[]>('/api/v1/admin/tenants', ctx);
+}
+
+export async function adminListPlans(ctx: SessionContext): Promise<AdminPlan[]> {
+  return request<AdminPlan[]>('/api/v1/admin/plans', ctx);
+}
+
+export async function adminUpdatePlan(ctx: SessionContext, planCode: PlanCode, payload: { monthlyPriceFCFA: number }): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>(`/api/v1/admin/plans/${planCode}`, ctx, {
+    method: 'PATCH',
+    body: payload,
+    requireOnline: true,
+  });
+}
+
+export async function adminListSubscriptionRequests(ctx: SessionContext): Promise<SubscriptionRequest[]> {
+  return request<SubscriptionRequest[]>('/api/v1/admin/subscription-requests', ctx);
+}
+
+export async function adminApproveSubscriptionRequest(ctx: SessionContext, id: string): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>(`/api/v1/admin/subscription-requests/${id}/approve`, ctx, {
+    method: 'POST',
+    requireOnline: true,
+  });
+}
+
+export async function adminRejectSubscriptionRequest(ctx: SessionContext, id: string, payload: { reason?: string }): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>(`/api/v1/admin/subscription-requests/${id}/reject`, ctx, {
+    method: 'POST',
+    body: payload,
+    requireOnline: true,
+  });
+}
+
+export async function adminRenewSubscription(ctx: SessionContext, id: string, payload?: { planCode?: PlanCode; periodMonths?: number }): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>(`/api/v1/admin/subscriptions/${id}/renew`, ctx, {
+    method: 'POST',
+    body: payload,
+    requireOnline: true,
+  });
+}
+
+export async function adminChangeSubscriptionPlan(ctx: SessionContext, id: string, payload: { planCode: PlanCode }): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>(`/api/v1/admin/subscriptions/${id}/plan`, ctx, {
+    method: 'PATCH',
+    body: payload,
+    requireOnline: true,
+  });
+}
+
+// ---------- Support ----------
+export async function createSupportTicket(ctx: SessionContext, payload: { subject: string; description: string; category: string; priority?: string }): Promise<{ ok: boolean; ticketId: string }> {
+  return request<{ ok: boolean; ticketId: string }>('/api/v1/app/support/tickets', ctx, {
+    method: 'POST',
+    body: payload,
+    requireOnline: true,
+  });
+}
+
+export async function listSupportTickets(ctx: SessionContext): Promise<SupportTicket[]> {
+  return request<SupportTicket[]>('/api/v1/app/support/tickets', ctx);
+}
+
+export async function adminListSupportTickets(ctx: SessionContext): Promise<SupportTicket[]> {
+  return request<SupportTicket[]>('/api/v1/admin/support/tickets', ctx);
+}
+
+export async function adminAddSupportMessage(ctx: SessionContext, ticketId: string, payload: { message: string; senderRole: string }): Promise<{ ok: boolean; messageId: string }> {
+  return request<{ ok: boolean; messageId: string }>(`/api/v1/admin/support/tickets/${ticketId}/messages`, ctx, {
     method: 'POST',
     body: payload,
     requireOnline: true,

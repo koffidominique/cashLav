@@ -16,8 +16,7 @@ import (
 	"github.com/go-chi/cors"
 	"github.com/ivoirewash/erp-backend/internal/auth"
 	"github.com/ivoirewash/erp-backend/internal/handlers"
-	"github.com/ivoirewash/erp-backend/internal/repository"
-	"github.com/ivoirewash/erp-backend/internal/service"
+	_ "github.com/lib/pq"
 	_ "github.com/lib/pq"
 )
 
@@ -59,19 +58,86 @@ func buildRouter(db *sql.DB, verifier *auth.Verifier) http.Handler {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"ready": true, "database": "ok", "auth": "supabase"})
 	})
+
+	authHandler := auth.NewAuthHandler(verifier, os.Getenv("SUPABASE_URL"), os.Getenv("SUPABASE_ANON_KEY"))
+	r.Route("/api/v1/auth", func(auth chi.Router) {
+		auth.Post("/login", authHandler.Login)
+		auth.Post("/refresh", authHandler.Refresh)
+		auth.Post("/logout", authHandler.Logout)
+		auth.Get("/session", authHandler.Session)
+		auth.Get("/config", authHandler.Config)
+	})
+
+	requireClient := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			id, ok := auth.FromContext(req.Context())
+			if !ok {
+				http.Error(w, "Authentification requise", 401)
+				return
+			}
+			if id.Role == "SUPERADMIN" {
+				http.Error(w, "Accès reserve aux comptes clients", 403)
+				return
+			}
+			if id.TenantID == "" {
+				http.Error(w, "Entreprise non attribuée", 403)
+				return
+			}
+			next.ServeHTTP(w, req)
+		})
+	}
+
+	requireSuperAdmin := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			id, ok := auth.FromContext(req.Context())
+			if !ok {
+				http.Error(w, "Authentification requise", 401)
+				return
+			}
+			if id.Role != "SUPERADMIN" {
+				http.Error(w, "Accès reserve au SuperAdmin", 403)
+				return
+			}
+			next.ServeHTTP(w, req)
+		})
+	}
+
 	if db != nil {
-		repo := repository.NewSupabaseRepo(db)
 		r.Group(func(legacy chi.Router) {
 			legacy.Use(verifier.Middleware)
-			handlers.NewERPHandler(service.NewCarWashService(repo)).RegisterRoutes(legacy)
+			handlers.NewFeatureHandler(db).RegisterRoutes(legacy)
 		})
 	}
 	features := handlers.NewFeatureHandler(db)
-	r.Route("/api/v1", func(api chi.Router) {
-		api.Use(verifier.Middleware)
-		features.RegisterRoutes(api)
+
+	r.Route("/api/v1/app", func(app chi.Router) {
+		app.Use(verifier.Middleware)
+		app.Use(requireClient)
+		features.RegisterRoutes(app)
 	})
+
+	r.Route("/api/v1/admin", func(admin chi.Router) {
+		admin.Use(verifier.Middleware)
+		admin.Use(requireSuperAdmin)
+		admin.Get("/overview", func(w http.ResponseWriter, r *http.Request) {
+			id, _ := auth.FromContext(r.Context())
+			replyJSON(w, 200, map[string]any{
+				"status": "ok",
+				"actor":  id.Email,
+				"role":   id.Role,
+				"space":  "superadmin",
+				"message": "Console SuperAdmin - routes a venir (Phase 6)",
+			})
+		})
+	})
+
 	return r
+}
+
+func replyJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
 }
 
 func main() {

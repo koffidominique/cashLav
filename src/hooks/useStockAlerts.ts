@@ -116,7 +116,7 @@ export function useStockAlerts(workspace: WorkspaceSnapshot | null) {
   const armedStateRef = useRef<Map<string, boolean>>(new Map());
 
   const evaluatedItems = useMemo(() => {
-    if (!workspace) return [];
+    if (!workspace || !workspace.inventory) return [];
     return workspace.inventory.map(evaluateInventoryItem);
   }, [workspace]);
 

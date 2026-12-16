@@ -20,11 +20,13 @@ export type ExpenseCategory =
 
 export type UserRole =
   | 'SUPERADMIN'
+  | 'OWNER'
+  | 'MANAGER'
   | 'TENANT_ADMIN'
   | 'STATION_MANAGER'
   | 'CASHIER';
 
-export type PlanCode = 'STARTER' | 'BUSINESS' | 'ENTERPRISE';
+export type PlanCode = 'STARTER' | 'PRO';
 export type TenantStatus = 'ACTIVE' | 'SUSPENDED' | 'TRIAL';
 
 export interface PlanEntitlements {
@@ -569,4 +571,186 @@ export function formatInventoryQty(milli: number, unit: string): string {
     return `${(milli / 1000).toFixed(1)} L`;
   }
   return `${Math.round(milli / 1000)} ${unit}`;
+}
+
+export interface Member {
+  id: string;
+  userId: string;
+  email: string;
+  fullName: string;
+  role: UserRole;
+  status: string;
+  createdAt: string;
+}
+
+export interface Permission {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  category: string;
+}
+
+export interface Role {
+  id: string;
+  name: string;
+  slug: string;
+  isSystem: boolean;
+  description: string;
+  createdAt: string;
+}
+
+export interface MemberPermission {
+  slug: string;
+  allowed: boolean;
+}
+
+export interface BusinessVehicleCategory {
+  id: string;
+  name: string;
+  slug: string;
+  description: string;
+  displayOrder: number;
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface Service {
+  id: string;
+  categoryId?: string;
+  categoryName?: string;
+  name: string;
+  description: string;
+  durationMinutes: number;
+  commissionRate: number;
+  shampooMl: number;
+  waxMl: number;
+  rimCleanerMl: number;
+  isActive: boolean;
+  displayOrder: number;
+  createdAt: string;
+}
+
+export interface Customer {
+  id: string;
+  name: string;
+  phone: string;
+  email?: string;
+  address?: string;
+  vehiclePlate?: string;
+  vehicleModel?: string;
+  category?: string;
+  totalSpentFCFA: number;
+  washCount: number;
+  lastVisitAt?: string;
+  createdAt: string;
+}
+
+export interface Vehicle {
+  id: string;
+  customerId?: string;
+  licensePlate: string;
+  model: string;
+  categoryId?: string;
+  categoryName?: string;
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface WashOrder {
+  id: string;
+  orderNumber: string;
+  customerId?: string;
+  customerName?: string;
+  vehicleId?: string;
+  licensePlate: string;
+  vehicleModel: string;
+  category: string;
+  serviceId?: string;
+  serviceName?: string;
+  basePriceFCFA: number;
+  optionsPriceFCFA: number;
+  discountFCFA: number;
+  totalFCFA: number;
+  status: TicketStatus;
+  bayId?: string;
+  washerId?: string;
+  createdAt: string;
+}
+
+export interface SubscriptionRequest {
+  id: string;
+  tenantId: string;
+  tenantName: string;
+  planCode: PlanCode;
+  amountFCFA: number;
+  periodLabel: string;
+  reference: string;
+  status: string;
+  requestedBy: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  createdAt: string;
+}
+
+export interface SupportTicket {
+  id: string;
+  subject: string;
+  description: string;
+  category: string;
+  priority: string;
+  status: string;
+  createdBy: string;
+  assignedTo?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type SupportTicketCategory =
+  | 'CONNEXION'
+  | 'CAISSE'
+  | 'COMMANDES'
+  | 'STOCKS'
+  | 'PLANNING'
+  | 'ABONNEMENT'
+  | 'TECHNIQUE'
+  | 'EVOLUTION';
+
+export type SupportTicketPriority = 'BASSE' | 'NORMALE' | 'HAUTE' | 'URGENTE';
+
+export type SupportTicketStatus =
+  | 'OPEN'
+  | 'IN_PROGRESS'
+  | 'WAITING_CLIENT'
+  | 'RESOLVED'
+  | 'CLOSED';
+
+export interface SuperAdminTenant {
+  id: string;
+  name: string;
+  slug: string;
+  planCode: PlanCode;
+  status: TenantStatus;
+  ownerEmail: string;
+  createdAt: string;
+  stationCount: number;
+  monthlyCashCollectedFCFA: number;
+  totalTicketsCount: number;
+}
+
+export interface AdminPlan {
+  code: PlanCode;
+  name: string;
+  monthlyPriceFCFA: number;
+  updatedAt: string;
+}
+
+export interface SubscriptionInfo {
+  id: string;
+  tenantId: string;
+  planCode: PlanCode;
+  status: string;
+  startsAt: string;
+  endsAt: string;
+  updatedAt: string;
 }

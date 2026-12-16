@@ -198,3 +198,80 @@
     box-shadow: none !important;
   }
 }
+
+/* ============================================================
+   MOBILE FIRST — iOS safe areas, touch targets, reduced motion
+   ============================================================ */
+
+/* Prevent horizontal overflow on narrow screens */
+html, body {
+  overflow-x: hidden;
+  max-width: 100vw;
+}
+
+/* iOS safe area insets for notch / home indicator */
+.safe-top {
+  padding-top: max(0.75rem, env(safe-area-inset-top));
+}
+.safe-bottom {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+/* Ensure all interactive elements are at least 44x44 CSS px */
+button, [role="button"], input, select, textarea, a {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+/* Touch active feedback */
+button:active, [role="button"]:active {
+  transform: scale(0.98);
+}
+
+/* Reduced motion preference */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Compact typography on small screens */
+@media (max-width: 640px) {
+  h1 { font-size: 1.25rem; }
+  h2 { font-size: 1.125rem; }
+  .text-sm { font-size: 0.875rem; }
+  .text-xs { font-size: 0.75rem; }
+  .leading-none { line-height: 1; }
+  .pb-safe {
+    padding-bottom: max(1rem, env(safe-area-inset-bottom));
+  }
+}
+
+/* Ensure modals respect safe areas on mobile */
+@media (max-width: 640px) {
+  [class*="erp-modal"] {
+    padding-bottom: max(1rem, env(safe-area-inset-bottom));
+  }
+}
+
+/* Hide horizontal scroll on mobile containers */
+@media (max-width: 640px) {
+  .overflow-x-auto {
+    scrollbar-width: none;
+  }
+  .overflow-x-auto::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* Skeleton loader shimmer fallback */
+@keyframes erp-shimmer {
+  0% { background-position: 200% 0%; }
+  100% { background-position: -200% 0%; }
+}
+.animate-erp-shimmer {
+  animation: erp-shimmer 1.5s linear infinite;
+}

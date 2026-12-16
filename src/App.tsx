@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
   Banknote,
@@ -27,6 +28,11 @@ import { CashRegisterView } from './components/CashRegisterView.tsx';
 import { ClientsTariffsView } from './components/ClientsTariffsView.tsx';
 import { DashboardView } from './components/DashboardView.tsx';
 import { InventoryView } from './components/InventoryView.tsx';
+import { MobileBottomNav } from './components/MobileBottomNav.tsx';
+import { MobileCashRegister } from './components/MobileCashRegister.tsx';
+import { MobileDashboardView } from './components/MobileDashboardView.tsx';
+import { MobileNewTicketFlow } from './components/MobileNewTicketFlow.tsx';
+import { MobilePlanningView } from './components/MobilePlanningView.tsx';
 import { NewTicketModal } from './components/NewTicketModal.tsx';
 import { OfflineIndicator } from './components/OfflineIndicator.tsx';
 import { PWAInstallButton } from './components/PWAInstallButton.tsx';
@@ -34,6 +40,7 @@ import { PlanningView } from './components/PlanningView.tsx';
 import { LoginView } from './components/LoginView.tsx';
 import { ReceiptExportModal } from './components/ReceiptExportModal.tsx';
 import { SettingsView } from './components/SettingsView.tsx';
+import { SkeletonCard } from './components/SkeletonLoader.tsx';
 import { SuperAdminView } from './components/SuperAdminView.tsx';
 import { VerticalPowerUpDock } from './components/VerticalPowerUpDock.tsx';
 import { WashersView } from './components/WashersView.tsx';
@@ -131,7 +138,6 @@ const NAV_ITEMS: Array<{
   { id: 'inventory', label: 'Stocks Produits', shortLabel: 'Stocks', icon: Package },
   { id: 'clients', label: 'Clients & Tarifs', shortLabel: 'Clients', icon: Droplets },
   { id: 'settings', label: 'Paramètres', shortLabel: 'Réglages', icon: Settings },
-  { id: 'superadmin', label: 'SuperAdmin SaaS', shortLabel: 'SaaS', icon: ShieldCheck },
 ];
 
 export default function App() {
@@ -156,6 +162,7 @@ export default function App() {
   const [authConfigured,setAuthConfigured] = useState(false);
   const [authReady,setAuthReady] = useState(false);
   const [authSession,setAuthSession] = useState<AuthSession|null>(null);
+  const [space, setSpace] = useState<'app'|'admin'|null>(null);
 
   const [showNewTicket, setShowNewTicket] = useState(false);
   const [defaultBayId, setDefaultBayId] = useState<string | undefined>(undefined);
@@ -164,6 +171,27 @@ export default function App() {
   const [receiptData, setReceiptData] = useState<ReceiptDocumentData | null>(null);
   const [showMobileMenu, setShowMobileMenu] = useState(false);
   const [showMobilePowerUp, setShowMobilePowerUp] = useState(false);
+  const [showMobileNewTicketFlow, setShowMobileNewTicketFlow] = useState(false);
+  const [isMobile, setIsMobile] = useState(typeof window !== 'undefined' && window.innerWidth < 1024);
+
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  // URL → state: /console maps to superadmin tab
+  useEffect(() => {
+    if (location.pathname === '/console') {
+      setActiveTab('superadmin');
+    }
+  }, [location.pathname]);
+
+  // state → URL: keep path in sync with activeTab
+  useEffect(() => {
+    if (activeTab === 'superadmin' && location.pathname !== '/console') {
+      navigate('/console');
+    } else if (activeTab !== 'superadmin' && location.pathname === '/console') {
+      navigate('/');
+    }
+  }, [activeTab, location.pathname, navigate]);
 
   const [showNewStationModal, setShowNewStationModal] = useState(false);
   const [newStationName, setNewStationName] = useState('');
@@ -178,7 +206,8 @@ export default function App() {
     setAuthSession(session);
     setSessionCtx({ tenantId: session.tenantId, stationId: session.stationId, actorRole: session.actorRole, actorEmail: session.email, authMode: 'supabase' });
     setWorkspace(getCachedWorkspace(session.tenantId,session.stationId));
-    setActiveTab(session.actorRole === 'SUPERADMIN' ? 'superadmin' : 'dashboard');
+    setSpace(session.actorRole === 'SUPERADMIN' ? 'admin' : 'app');
+    setActiveTab(session.actorRole === 'SUPERADMIN' ? 'dashboard' : 'dashboard');
   },[]);
 
   useEffect(() => {
@@ -204,6 +233,12 @@ export default function App() {
       localStorage.setItem('ivoirewash_theme', 'light');
     }
   }, [isDark]);
+
+  useEffect(() => {
+    const handleResize = () => setIsMobile(window.innerWidth < 1024);
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
 
   const refreshData = useCallback(
     async (ctx: SessionContext, currentScope: 'station' | 'ALL', currentPeriod: 'today' | '7d' | '30d') => {
@@ -313,9 +348,13 @@ export default function App() {
     const opt = ROLE_OPTIONS.find((r) => r.role === role) ?? ROLE_OPTIONS[0];
     setSessionCtx((prev) => ({ ...prev, actorRole: role, actorEmail: opt.email }));
     if (role === 'SUPERADMIN') {
-      setActiveTab('superadmin');
-    } else if (activeTab === 'superadmin') {
+      setSpace('admin');
       setActiveTab('dashboard');
+    } else {
+      setSpace('app');
+      if (activeTab === 'superadmin') {
+        setActiveTab('dashboard');
+      }
     }
   };
 
@@ -350,15 +389,59 @@ export default function App() {
     setShowNewTicket(true);
   };
 
-  const openSession = workspace?.cashSessions.find((s) => s.status === 'OUVERTE');
-  const activeStation = workspace?.stations.find((s) => s.id === workspace.activeStationId);
+  const openSession = workspace?.cashSessions?.find((s) => s.status === 'OUVERTE');
+  const activeStation = workspace?.stations?.find((s) => s.id === workspace?.activeStationId);
   const visibleNavItems = NAV_ITEMS.filter(
     (item) => item.id !== 'superadmin' || sessionCtx.actorRole === 'SUPERADMIN'
   );
   const activeNav = NAV_ITEMS.find((n) => n.id === activeTab) ?? NAV_ITEMS[0];
 
   if (!authReady) return <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-[#0B0F17] text-sm text-slate-500">Chargement sécurisé…</div>;
-  if (authMode === 'supabase' && !authSession) return <LoginView configured={authConfigured} onLogin={applyAuthSession} />;
+  if (authMode === 'supabase' && !authSession) return <LoginView configured={authConfigured} onLogin={applyAuthSession} space={space} />;
+
+  const isAdminSpace = space === 'admin' || (authMode === 'demo' && sessionCtx.actorRole === 'SUPERADMIN');
+  if (authMode === 'supabase' && authSession && space === null) return null;
+
+  if (isAdminSpace) {
+    return (
+      <MotionConfig reducedMotion="user">
+        <div className="min-h-screen bg-slate-50 dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100 flex flex-col">
+          <header className="sticky top-0 z-30 h-16 bg-slate-50/90 dark:bg-[#0B0F17]/90 backdrop-blur-md border-b border-slate-200 dark:border-white/[0.10] px-6 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <span className="font-display text-base font-bold text-slate-900 dark:text-white whitespace-nowrap">IvoireWash SuperAdmin</span>
+              <span className="hidden sm:inline text-xs text-slate-500 dark:text-slate-400 truncate">Console du propriétaire de la plateforme · Espèces FCFA</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={() => { clearAuth(); setAuthSession(null); setWorkspace(null); setSpace(null); }} className="min-h-[40px] px-3.5 rounded-xl bg-rose-500 hover:bg-rose-400 text-slate-950 text-xs font-semibold erp-cta-cyan inline-flex items-center gap-1.5 cursor-pointer">
+                <LogOut className="w-4 h-4" /> Déconnexion
+              </button>
+              <button type="button" onClick={() => setIsDark(!isDark)} className="min-h-[44px] px-3.5 rounded-xl erp-surface-sub bg-slate-50 dark:bg-[#0B0F17] text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer">
+                {isDark ? 'Mode sombre actif' : 'Mode clair actif'}
+                {isDark ? <Moon className="w-4 h-4 text-cyan-400" /> : <Sun className="w-4 h-4 text-amber-500" />}
+              </button>
+            </div>
+          </header>
+          <main className="flex-1 px-6 py-6 max-w-[1440px] w-full mx-auto">
+            {workspace?.tenant.status === 'SUSPENDED' && (
+              <div className="mb-5 rounded-xl bg-rose-500/15 border border-rose-500/40 px-4 py-3 text-xs font-medium text-rose-500">
+                Compte entreprise suspendu par le SuperAdmin WashFlow.
+              </div>
+            )}
+            <SuperAdminView
+              sessionCtx={sessionCtx}
+              onInspectTenant={(tenantId, stationId) => {
+                handleTenantSwitch(tenantId, stationId);
+                if (authMode === 'demo') handleRoleChange('TENANT_ADMIN');
+                setSpace('app');
+                setActiveTab('dashboard');
+              }}
+              onPlansChanged={() => refreshData(sessionCtx, scope, period)}
+            />
+          </main>
+        </div>
+      </MotionConfig>
+    );
+  }
 
   return (
     <MotionConfig reducedMotion="user">
@@ -651,7 +734,21 @@ export default function App() {
                   animate="animate"
                   exit="exit"
                 >
-                  {activeTab === 'dashboard' && (
+                  {activeTab === 'dashboard' && isMobile && (
+                    <MobileDashboardView
+                      workspace={workspace}
+                      analytics={analytics}
+                      queuedTicketIds={offlineQueue.queuedTicketIds}
+                      onOpenNewTicket={() => setShowMobileNewTicketFlow(true)}
+                      onOpenCheckout={(ticketId) => {
+                        const t = workspace.tickets.find((tk) => tk.id === ticketId);
+                        if (t) setCheckoutTicket(t);
+                      }}
+                      onNavigateCash={() => setActiveTab('cash')}
+                      onNavigateBays={() => setActiveTab('bays')}
+                    />
+                  )}
+                  {activeTab === 'dashboard' && !isMobile && (
                     <DashboardView
                       workspace={workspace}
                       analytics={analytics}
@@ -685,10 +782,32 @@ export default function App() {
                         runMutation(() => updateBayStatus(sessionCtx, bayId, status))
                       }
                       onOpenCheckout={(t) => setCheckoutTicket(t)}
-                      onOpenReceipt={(doc) => setReceiptData(doc)}
+                      onOpenReceipt={(doc) => setReceiptData(doc as ReceiptDocumentData | null)}
                     />
                   )}
-                  {activeTab === 'cash' && (
+                  {activeTab === 'cash' && isMobile && (
+                    <MobileCashRegister
+                      workspace={workspace}
+                      sessionCtx={sessionCtx}
+                      actorRole={sessionCtx.actorRole}
+                      queuedTicketIds={offlineQueue.queuedTicketIds}
+                      onOpenRegister={(floatAmt, key) =>
+                        runMutation(() => openCashRegister(sessionCtx, floatAmt, key))
+                      }
+                      onAddExpense={(payload, key) =>
+                        runMutation(() => addCashExpense(sessionCtx, payload, key))
+                      }
+                      onRefund={(payload, key) =>
+                        runMutation(() => recordCompensatingRefund(sessionCtx, payload, key))
+                      }
+                      onCloseRegister={(payload, key) =>
+                        runMutation(() => closeCashRegister(sessionCtx, payload, key))
+                      }
+                      onOpenCheckout={(t) => setCheckoutTicket(t)}
+                      onOpenReceipt={(doc) => setReceiptData(doc as ReceiptDocumentData | null)}
+                    />
+                  )}
+                  {activeTab === 'cash' && !isMobile && (
                     <CashRegisterView
                       workspace={workspace}
                       sessionCtx={sessionCtx}
@@ -707,7 +826,7 @@ export default function App() {
                         runMutation(() => closeCashRegister(sessionCtx, payload, key))
                       }
                       onOpenCheckout={(t) => setCheckoutTicket(t)}
-                      onOpenReceipt={(doc) => setReceiptData(doc)}
+                      onOpenReceipt={(doc) => setReceiptData(doc as ReceiptDocumentData | null)}
                     />
                   )}
                   {activeTab === 'washers' && (
@@ -725,7 +844,13 @@ export default function App() {
                       }
                     />
                   )}
-                  {activeTab === 'planning' && (
+                  {activeTab === 'planning' && isMobile && (
+                    <MobilePlanningView
+                      workspace={workspace}
+                      actorRole={sessionCtx.actorRole}
+                    />
+                  )}
+                  {activeTab === 'planning' && !isMobile && (
                     <PlanningView
                       workspace={workspace}
                       actorRole={sessionCtx.actorRole}
@@ -799,60 +924,23 @@ export default function App() {
           </main>
         </div>
 
-        {/* Mobile Bottom Tab Bar */}
-        <nav
-          aria-label="Navigation mobile"
-          className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#101622]/95 backdrop-blur-md border-t border-slate-200 dark:border-white/[0.10] shadow-[0_-12px_30px_-10px_rgba(2,6,23,0.4)] pb-safe"
-        >
-          <div className="grid grid-cols-4 h-16 items-center">
-            {NAV_ITEMS.slice(0, 3).map((item) => {
-              const Icon = item.icon;
-              const active = activeTab === item.id;
-              return (
-                <motion.button
-                  key={item.id}
-                  type="button"
-                  whileTap={{ scale: 0.92 }}
-                  onClick={() => {
-                    setActiveTab(item.id);
-                    setShowMobileMenu(false);
-                  }}
-                  className={`relative min-h-[44px] flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors cursor-pointer ${
-                    active ? 'text-cyan-500' : 'text-slate-500 dark:text-slate-400'
-                  }`}
-                >
-                  {active && (
-                    <motion.span
-                      layoutId="mobile-tab-bar"
-                      transition={SPRING_SNAPPY}
-                      className="absolute top-0 w-8 h-0.5 rounded-full bg-cyan-400 shadow-[0_0_10px_rgba(34,211,238,0.8)]"
-                    />
-                  )}
-                  <Icon className="w-5 h-5" />
-                  <span>{item.shortLabel}</span>
-                </motion.button>
-              );
-            })}
-            <motion.button
-              type="button"
-              whileTap={{ scale: 0.92 }}
-              onClick={() => setShowMobileMenu(true)}
-              className={`min-h-[44px] flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors cursor-pointer ${
-                ['washers', 'planning', 'inventory', 'clients', 'settings', 'superadmin'].includes(activeTab)
-                  ? 'text-cyan-500'
-                  : 'text-slate-500 dark:text-slate-400'
-              }`}
-            >
-              <Menu className="w-5 h-5" />
-              <span>
-                Plus
-                {stockAlerts.criticalCount > 0 && workspace?.plan.entitlements.allowInventoryModule
-                  ? ` (${stockAlerts.criticalCount})`
-                  : ''}
-              </span>
-            </motion.button>
-          </div>
-        </nav>
+        {/* Mobile Bottom Tab Bar (Mobile First) */}
+        {isMobile && (
+          <MobileBottomNav
+            activeTab={activeTab as 'dashboard' | 'bays' | 'new-ticket' | 'cash' | 'menu'}
+            onTabChange={(tab) => {
+              if (tab === 'new-ticket') {
+                setShowMobileNewTicketFlow(true);
+              } else if (tab === 'menu') {
+                setShowMobileMenu(true);
+              } else {
+                setActiveTab(tab);
+              }
+            }}
+            criticalStockCount={stockAlerts.criticalCount}
+            onMenuOpen={() => setShowMobileMenu(true)}
+          />
+        )}
 
         {/* Mobile "Plus" Bottom Sheet Drawer */}
         <AnimatePresence>
@@ -1061,6 +1149,23 @@ export default function App() {
           )}
         </AnimatePresence>
 
+        {isMobile && (
+          <AnimatePresence>
+            {workspace && showMobileNewTicketFlow && (
+              <MobileNewTicketFlow
+                key="mobile-new-ticket-flow"
+                workspace={workspace}
+                defaultBayId={defaultBayId}
+                defaultPackageId={defaultPackageId}
+                onClose={() => setShowMobileNewTicketFlow(false)}
+                onSubmit={(payload, key) =>
+                  runMutation(() => createOrder(sessionCtx, payload, key))
+                }
+              />
+            )}
+          </AnimatePresence>
+        )}
+
         <AnimatePresence>
           {workspace && checkoutTicket && (
             <CashCheckoutModal
@@ -1108,7 +1213,7 @@ export default function App() {
             onCloseMobile={() => setShowMobilePowerUp(false)}
             onQuickTicket={(packageId) => openNewTicket(undefined, packageId)}
             onOpenCheckout={(ticket) => setCheckoutTicket(ticket)}
-            onOpenReceipt={(doc) => setReceiptData(doc)}
+            onOpenReceipt={(doc) => setReceiptData(doc as ReceiptDocumentData | null)}
             onNavigate={(tab) => setActiveTab(tab)}
           />
         )}

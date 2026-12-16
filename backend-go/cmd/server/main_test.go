@@ -22,7 +22,7 @@ func TestHealthReadinessAndProtectedRoutes(t *testing.T) {
 		t.Fatalf("ready without dependencies: %d", ready.Code)
 	}
 	protected := httptest.NewRecorder()
-	router.ServeHTTP(protected, httptest.NewRequest(http.MethodGet, "/api/v1/planning/shifts", nil))
+	router.ServeHTTP(protected, httptest.NewRequest(http.MethodGet, "/api/v1/app/planning/shifts", nil))
 	if protected.Code != 401 {
 		t.Fatalf("unauthenticated planning: %d", protected.Code)
 	}
