@@ -76,9 +76,11 @@ func (h *FeatureHandler) RegisterRoutes(r chi.Router) {
 	r.Patch("/bays/{id}", h.UpdateBayStatus)
 	r.Post("/washers", h.CreateWasher)
 	r.Patch("/washers/{id}/status", h.UpdateWasherStatus)
+	r.Post("/inventory", h.InventoryCreate)
 	r.Post("/inventory/{id}/restock", h.InventoryRestock)
 	r.Post("/inventory/{id}/consume", h.InventoryConsume)
 	r.Patch("/inventory/{id}/threshold", h.InventoryThreshold)
+	r.Delete("/inventory/{id}", h.InventoryDelete)
 	r.Patch("/settings/company", h.SettingsCompany)
 	r.Post("/settings/bays", h.SettingsCreateBay)
 	r.Patch("/settings/bays/{id}", h.SettingsUpdateBay)
@@ -1111,6 +1113,8 @@ type WSStation struct {
 
 type WSBay struct {
 	ID             string `json:"id"`
+	TenantID       string `json:"tenantId"`
+	StationID      string `json:"stationId"`
 	Name           string `json:"name"`
 	BayType        string `json:"bayType"`
 	Status         string `json:"status"`
@@ -1138,6 +1142,8 @@ type WSOption struct {
 
 type WSWasher struct {
 	ID            string `json:"id"`
+	TenantID      string `json:"tenantId"`
+	StationID     string `json:"stationId"`
 	FullName      string `json:"fullName"`
 	Phone         string `json:"phone"`
 	Specialty     string `json:"specialty"`
@@ -1148,6 +1154,8 @@ type WSWasher struct {
 
 type WSTicket struct {
 	ID                 string  `json:"id"`
+	TenantID           string  `json:"tenantId"`
+	StationID          string  `json:"stationId"`
 	TicketNumber       string  `json:"ticketNumber"`
 	LicensePlate       string  `json:"licensePlate"`
 	VehicleModel       string  `json:"vehicleModel"`
@@ -1174,22 +1182,30 @@ type WSTicket struct {
 }
 
 type WSCashSession struct {
-	ID               string  `json:"id"`
-	OpenedAt         string  `json:"openedAt"`
-	ClosedAt         *string `json:"closedAt,omitempty"`
-	OpeningFloatFCFA int     `json:"openingFloatFCFA"`
-	TotalCashInFCFA  int     `json:"totalCashInFCFA"`
-	TotalCashOutFCFA int     `json:"totalCashOutFCFA"`
-	ExpectedCashFCFA int     `json:"expectedCashFCFA"`
-	CountedCashFCFA  *int    `json:"countedCashFCFA,omitempty"`
-	VarianceFCFA     *int    `json:"varianceFCFA,omitempty"`
-	Status           string  `json:"status"`
+	ID                string  `json:"id"`
+	TenantID          string  `json:"tenantId"`
+	StationID         string  `json:"stationId"`
+	OpenedAt          string  `json:"openedAt"`
+	ClosedAt          *string `json:"closedAt,omitempty"`
+	OpeningFloatFCFA  int     `json:"openingFloatFCFA"`
+	TotalCashInFCFA   int     `json:"totalCashInFCFA"`
+	TotalCashOutFCFA  int     `json:"totalCashOutFCFA"`
+	TotalRefundsFCFA  int     `json:"totalRefundsFCFA"`
+	ExpectedCashFCFA  int     `json:"expectedCashFCFA"`
+	CountedCashFCFA   *int    `json:"countedCashFCFA,omitempty"`
+	VarianceFCFA      *int    `json:"varianceFCFA,omitempty"`
+	OpenedBy          string  `json:"openedBy"`
+	ClosedBy          string  `json:"closedBy,omitempty"`
+	Status            string  `json:"status"`
 }
 
 type WSCashLedger struct {
 	ID                 string `json:"id"`
+	TenantID           string `json:"tenantId"`
+	StationID          string `json:"stationId"`
 	SessionID          string `json:"sessionId"`
 	TicketID           string `json:"ticketId,omitempty"`
+	ParentEntryID      string `json:"parentEntryId,omitempty"`
 	EntryType          string `json:"entryType"`
 	Direction          string `json:"direction"`
 	AmountFCFA         int64  `json:"amountFCFA"`
@@ -1202,16 +1218,22 @@ type WSCashLedger struct {
 }
 
 type WSInventory struct {
-	ID            string  `json:"id"`
-	Name          string  `json:"name"`
-	Unit          string  `json:"unit"`
-	Quantity      float64 `json:"quantity"`
-	MinThreshold  float64 `json:"minThreshold"`
-	UnitCostFCFA  int     `json:"unitCostFCFA"`
-	UpdatedAt     string  `json:"updatedAt"`
+	ID                string  `json:"id"`
+	TenantID          string  `json:"tenantId"`
+	StationID         string  `json:"stationId"`
+	SKU               string  `json:"sku"`
+	Name              string  `json:"name"`
+	Unit              string  `json:"unit"`
+	Quantity          float64 `json:"quantity"`
+	MinThreshold      float64 `json:"minThreshold"`
+	QuantityMilli     int64   `json:"quantityMilli"`
+	MinThresholdMilli int64   `json:"minThresholdMilli"`
+	UnitCostFCFA      int     `json:"unitCostFCFA"`
+	UpdatedAt         string  `json:"updatedAt"`
 }
 
 type WSCustomer struct {
+	TenantID       string `json:"tenantId"`
 	LicensePlate   string `json:"licensePlate"`
 	ClientName     string `json:"clientName"`
 	ClientPhone    string `json:"clientPhone"`
@@ -1223,7 +1245,9 @@ type WSCustomer struct {
 }
 
 type WSSMSLog struct {
-	ID               string  `json:"id"`
+	ID               string `json:"id"`
+	TenantID         string `json:"tenantId"`
+	StationID        string `json:"stationId"`
 	TicketID         *string `json:"ticketId,omitempty"`
 	TicketNumber     string  `json:"ticketNumber,omitempty"`
 	Plate            string  `json:"licensePlate,omitempty"`
@@ -1246,6 +1270,8 @@ type WSSMSLog struct {
 
 type WSWeeklyShift struct {
 	ID         string `json:"id"`
+	TenantID   string `json:"tenantId"`
+	StationID  string `json:"stationId"`
 	Washer     string `json:"washerId"`
 	Week       string `json:"weekStartISO"`
 	Day        int    `json:"dayIndex"`
@@ -1262,6 +1288,8 @@ type WSWeeklyShift struct {
 
 type WSLeaveRequest struct {
 	ID       string `json:"id"`
+	TenantID string `json:"tenantId"`
+	StationID string `json:"stationId"`
 	Washer   string `json:"washerId"`
 	Type     string `json:"leaveType"`
 	Start    string `json:"startDateISO"`
@@ -1272,270 +1300,20 @@ type WSLeaveRequest struct {
 	Created  string `json:"createdAt"`
 }
 
+// Workspace renvoie l'espace de travail complet. La construction est unifiée
+// dans buildWorkspaceOn pour que la forme du JSON soit identique entre la
+// lecture (GET /workspace) et les réponses de mutation ({"workspace": ...}).
 func (h *FeatureHandler) Workspace(w http.ResponseWriter, r *http.Request) {
 	_, tenant, station, ok := h.scope(w, r)
 	if !ok {
 		return
 	}
-	ctx := r.Context()
-
-	var tenantRow WSTenant
-	err := h.db.QueryRowContext(ctx, `SELECT t.id::text,t.name,t.slug,t.plan_code,t.status,t.owner_email,COALESCE((SELECT to_char(s.ends_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM subscriptions s WHERE s.tenant_id=t.id ORDER BY s.ends_at DESC LIMIT 1),''),to_char(t.created_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM tenants t WHERE t.id=$1`, tenant).Scan(&tenantRow.ID, &tenantRow.Name, &tenantRow.Slug, &tenantRow.PlanCode, &tenantRow.Status, &tenantRow.OwnerEmail, &tenantRow.SubscriptionEndsAt, &tenantRow.CreatedAt)
-	if err != nil {
-		fail(w, 500, err)
+	ws := h.buildWorkspace(r.Context(), tenant, station)
+	if ws.Tenant.ID == "" {
+		fail(w, 500, errors.New("Espace de travail indisponible (lecture des référentiels impossible)"))
 		return
 	}
-
-	var planRow WSPlan
-	var planEntitlements []byte
-	err = h.db.QueryRowContext(ctx, `SELECT code,name,COALESCE(description,''),COALESCE(monthly_price_fcfa,0),entitlements,to_char(updated_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM subscription_plans WHERE code=$1`, tenantRow.PlanCode).Scan(&planRow.Code, &planRow.Name, &planRow.Description, &planRow.MonthlyPriceFCFA, &planEntitlements, &planRow.UpdatedAt)
-	if err != nil {
-		fail(w, 500, err)
-		return
-	}
-	planRow.Entitlements = decodePlanEntitlements(planEntitlements)
-
-	rows, err := h.db.QueryContext(ctx, `SELECT st.id::text,st.tenant_id::text,st.code,st.name,st.commune,COALESCE(st.address,''),COALESCE(ss.phone,''),COALESCE(ss.receipt_footer,''),COALESCE(ss.default_opening_float_fcfa,0),st.is_active,to_char(st.created_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM stations st LEFT JOIN station_settings ss ON ss.station_id=st.id WHERE st.tenant_id=$1 ORDER BY st.name`, tenant)
-	if err != nil {
-		fail(w, 500, err)
-		return
-	}
-	defer rows.Close()
-	stations := make([]WSStation, 0)
-	for rows.Next() {
-		var s WSStation
-		if err := rows.Scan(&s.ID, &s.TenantID, &s.Code, &s.Name, &s.Commune, &s.Address, &s.Phone, &s.ReceiptFooter, &s.DefaultOpeningFloatFCFA, &s.IsActive, &s.CreatedAt); err != nil {
-			fail(w, 500, err)
-			return
-		}
-		stations = append(stations, s)
-	}
-
-	var activeStationID string
-	if station != "" {
-		activeStationID = station
-	} else if len(stations) > 0 {
-		activeStationID = stations[0].ID
-	}
-
-	rows, err = h.db.QueryContext(ctx, `SELECT id,name,bay_type,status,COALESCE(current_ticket_id::text,''),to_char(updated_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM wash_bays WHERE station_id=$1 ORDER BY name`, activeStationID)
-	if err != nil {
-		fail(w, 500, err)
-		return
-	}
-	defer rows.Close()
-	bays := make([]WSBay, 0)
-	for rows.Next() {
-		var b WSBay
-		if err := rows.Scan(&b.ID, &b.Name, &b.BayType, &b.Status, &b.CurrentTicketID, &b.UpdatedAt); err != nil {
-			fail(w, 500, err)
-			return
-		}
-		bays = append(bays, b)
-	}
-
-	rows, err = h.db.QueryContext(ctx, `SELECT p.id,p.name,p.description,COALESCE(tps.duration_minutes,p.duration_minutes),COALESCE(tps.commission_rate,p.commission_rate),COALESCE(tps.prices_fcfa,p.prices_fcfa),p.shampoo_ml,p.wax_ml,p.rim_cleaner_ml FROM service_packages p LEFT JOIN tenant_service_package_settings tps ON tps.package_id=p.id AND tps.tenant_id=$1 ORDER BY p.name`, tenant)
-	if err != nil {
-		fail(w, 500, err)
-		return
-	}
-	defer rows.Close()
-	packages := make([]WSPackage, 0)
-	for rows.Next() {
-		var p WSPackage
-		var storedRate float64
-		var prices []byte
-		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.DurationMinutes, &storedRate, &prices, &p.ShampooML, &p.WaxML, &p.RimCleanerML); err != nil {
-			fail(w, 500, err)
-			return
-		}
-		p.CommissionRatePercent = domain.CommissionRatePercent(storedRate)
-		if err := json.Unmarshal(prices, &p.PricesFCFA); err != nil {
-			fail(w, 500, err)
-			return
-		}
-		if p.PricesFCFA == nil {
-			p.PricesFCFA = map[string]int{}
-		}
-		packages = append(packages, p)
-	}
-
-	rows, err = h.db.QueryContext(ctx, `SELECT id,name,quantity,min_threshold,unit_cost_fcfa,to_char(updated_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM inventory_items WHERE station_id=$1 ORDER BY name`, activeStationID)
-	if err != nil {
-		fail(w, 500, err)
-		return
-	}
-	defer rows.Close()
-	inventory := make([]WSInventory, 0)
-	for rows.Next() {
-		var inv WSInventory
-		if err := rows.Scan(&inv.ID, &inv.Name, &inv.Quantity, &inv.MinThreshold, &inv.UnitCostFCFA, &inv.UpdatedAt); err != nil {
-			fail(w, 500, err)
-			return
-		}
-		inventory = append(inventory, inv)
-	}
-
-	rows, err = h.db.QueryContext(ctx, `SELECT id,full_name,phone,specialty,status,team_role,rotation_group FROM washers WHERE station_id=$1 ORDER BY full_name`, activeStationID)
-	if err != nil {
-		fail(w, 500, err)
-		return
-	}
-	defer rows.Close()
-	washers := make([]WSWasher, 0)
-	for rows.Next() {
-		var washerRow WSWasher
-		if err := rows.Scan(&washerRow.ID, &washerRow.FullName, &washerRow.Phone, &washerRow.Specialty, &washerRow.Status, &washerRow.TeamRole, &washerRow.RotationGroup); err != nil {
-			fail(w, 500, err)
-			return
-		}
-		washers = append(washers, washerRow)
-	}
-
-	rows, err = h.db.QueryContext(ctx, `SELECT id::text,ticket_number,license_plate,vehicle_model,category,client_name,client_phone,package_id,package_name,COALESCE(extra_options,'[]'::jsonb),COALESCE(bay_id::text,''),COALESCE(washer_id::text,''),status,base_price_fcfa,options_price_fcfa,discount_fcfa,total_fcfa,is_loyalty_free,cash_received_fcfa,change_returned_fcfa,washer_commission_fcfa,to_char(created_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"'),CASE WHEN started_at IS NULL THEN NULL ELSE to_char(started_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') END,CASE WHEN paid_at IS NULL THEN NULL ELSE to_char(paid_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') END FROM wash_tickets WHERE station_id=$1 ORDER BY created_at DESC`, activeStationID)
-	if err != nil {
-		fail(w, 500, err)
-		return
-	}
-	defer rows.Close()
-	tickets := make([]WSTicket, 0)
-	for rows.Next() {
-		var t WSTicket
-		var opts []byte
-		if err := rows.Scan(&t.ID, &t.TicketNumber, &t.LicensePlate, &t.VehicleModel, &t.Category, &t.ClientName, &t.ClientPhone, &t.PackageID, &t.PackageName, &opts, &t.BayID, &t.WasherID, &t.Status, &t.BasePriceFCFA, &t.OptionsPriceFCFA, &t.DiscountFCFA, &t.TotalFCFA, &t.IsLoyaltyFree, &t.CashReceivedFCFA, &t.ChangeReturnedFCFA, &t.WasherCommission, &t.CreatedAt, &t.StartedAt, &t.PaidAt); err != nil {
-			fail(w, 500, err)
-			return
-		}
-		_ = json.Unmarshal(opts, &t.ExtraOptions)
-		tickets = append(tickets, t)
-	}
-
-	rows, err = h.db.QueryContext(ctx, `SELECT id::text,session_id,COALESCE(ticket_id::text,''),entry_type,direction,amount_fcfa,cash_received_fcfa,change_returned_fcfa,reason,idempotency_key,operator_name,to_char(created_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM cash_ledger_entries WHERE station_id=$1 ORDER BY created_at DESC`, activeStationID)
-	if err != nil {
-		fail(w, 500, err)
-		return
-	}
-	defer rows.Close()
-	ledger := make([]WSCashLedger, 0)
-	for rows.Next() {
-		var l WSCashLedger
-		if err := rows.Scan(&l.ID, &l.SessionID, &l.TicketID, &l.EntryType, &l.Direction, &l.AmountFCFA, &l.CashReceivedFCFA, &l.ChangeReturnedFCFA, &l.Reason, &l.IdempotencyKey, &l.OperatorName, &l.CreatedAt); err != nil {
-			fail(w, 500, err)
-			return
-		}
-		ledger = append(ledger, l)
-	}
-
-	rows, err = h.db.QueryContext(ctx, `SELECT id::text,opened_at,CASE WHEN closed_at IS NULL THEN NULL ELSE to_char(closed_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') END,opening_float_fcfa,total_cash_in_fcfa,total_cash_out_fcfa,expected_cash_fcfa,counted_cash_fcfa,variance_fcfa,status FROM cash_sessions WHERE station_id=$1 ORDER BY opened_at DESC`, activeStationID)
-	if err != nil {
-		fail(w, 500, err)
-		return
-	}
-	defer rows.Close()
-	sessions := make([]WSCashSession, 0)
-	for rows.Next() {
-		var s WSCashSession
-		if err := rows.Scan(&s.ID, &s.OpenedAt, &s.ClosedAt, &s.OpeningFloatFCFA, &s.TotalCashInFCFA, &s.TotalCashOutFCFA, &s.ExpectedCashFCFA, &s.CountedCashFCFA, &s.VarianceFCFA, &s.Status); err != nil {
-			fail(w, 500, err)
-			return
-		}
-		sessions = append(sessions, s)
-	}
-
-	rows, err = h.db.QueryContext(ctx, `SELECT license_plate,client_name,client_phone,vehicle_model,category,wash_count,total_spent_fcfa,to_char(last_visit_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM customers_loyalty WHERE tenant_id=$1 ORDER BY client_name`, tenant)
-	if err != nil {
-		fail(w, 500, err)
-		return
-	}
-	defer rows.Close()
-	customers := make([]WSCustomer, 0)
-	for rows.Next() {
-		var c WSCustomer
-		if err := rows.Scan(&c.LicensePlate, &c.ClientName, &c.ClientPhone, &c.VehicleModel, &c.Category, &c.WashCount, &c.TotalSpentFCFA, &c.LastVisitAt); err != nil {
-			fail(w, 500, err)
-			return
-		}
-		customers = append(customers, c)
-	}
-
-	smsCfg, err := h.configOn(ctx, h.db, tenant)
-	if err != nil {
-		fail(w, 500, err)
-		return
-	}
-
-	rows, err = h.db.QueryContext(ctx, logSelect+` WHERE tenant_id=$1 AND station_id=$2 ORDER BY created_at DESC LIMIT 60`, tenant, activeStationID)
-	if err != nil {
-		fail(w, 500, err)
-		return
-	}
-	defer rows.Close()
-	smsLogs := make([]WSSMSLog, 0)
-	for rows.Next() {
-		var id_, tid, tn, plate, client, phone, carrier, prov, sender, body, trig, status, gw, rcpt, errReason, actor, created string
-		var latency, cost int
-		if err := rows.Scan(&id_, &tid, &tn, &plate, &client, &phone, &carrier, &prov, &sender, &body, &trig, &status, &gw, &rcpt, &latency, &cost, &errReason, &actor, &created); err != nil {
-			fail(w, 500, err)
-			return
-		}
-		smsLogs = append(smsLogs, WSSMSLog{ID: id_, TicketID: &tid, TicketNumber: tn, Plate: plate, Client: client, Phone: phone, Carrier: carrier, Provider: prov, Sender: sender, Body: body, Trigger: trig, Status: status, Gateway: gw, Receipt: rcpt, Latency: latency, Cost: cost, Error: errReason, Actor: actor, Created: created})
-	}
-
-	rows, err = h.db.QueryContext(ctx, shiftSelect+` WHERE tenant_id=$1 AND station_id=$2 ORDER BY date_iso,washer_id LIMIT 1000`, tenant, activeStationID)
-	if err != nil {
-		fail(w, 500, err)
-		return
-	}
-	defer rows.Close()
-	shifts := make([]WSWeeklyShift, 0)
-	for rows.Next() {
-		var s WSWeeklyShift
-		var updated time.Time
-		if err := rows.Scan(&s.ID, &s.Washer, &s.Week, &s.Day, &s.Date, &s.Type, &s.Attendance, &s.Start, &s.End, &s.Check, &s.Note, &s.Actor, &updated); err != nil {
-			fail(w, 500, err)
-			return
-		}
-		s.Updated = updated.UTC().Format(time.RFC3339)
-		shifts = append(shifts, s)
-	}
-
-	rows, err = h.db.QueryContext(ctx, leaveSelect+` WHERE tenant_id=$1 AND station_id=$2 ORDER BY created_at DESC`, tenant, activeStationID)
-	if err != nil {
-		fail(w, 500, err)
-		return
-	}
-	defer rows.Close()
-	leaves := make([]WSLeaveRequest, 0)
-	for rows.Next() {
-		var l WSLeaveRequest
-		var created time.Time
-		if err := rows.Scan(&l.ID, &l.Washer, &l.Type, &l.Start, &l.End, &l.Reason, &l.Status, &l.Reviewer, &created); err != nil {
-			fail(w, 500, err)
-			return
-		}
-		l.Created = created.UTC().Format(time.RFC3339)
-		leaves = append(leaves, l)
-	}
-
-	reply(w, 200, WSWorkspace{
-		Tenant:        tenantRow,
-		Plan:          planRow,
-		Stations:      stations,
-		ActiveStation: activeStationID,
-		Bays:          bays,
-		Packages:      packages,
-		Options:       []WSOption{},
-		Washers:       washers,
-		Tickets:       tickets,
-		CashSessions:  sessions,
-		CashLedger:    ledger,
-		Inventory:     inventory,
-		Customers:     customers,
-		SMSConfig:     smsCfg,
-		SMSLogs:       smsLogs,
-		WeeklyShifts:  shifts,
-		LeaveRequests: leaves,
-	})
+	reply(w, 200, map[string]any{"workspace": ws})
 }
 
 type CashOpenInput struct {
@@ -2388,6 +2166,12 @@ func (h *FeatureHandler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 	reply(w, 201, responseMap)
 }
 
+// milliFromQty convertit une quantité en unités de base (ex. 14.2 L) en
+// milli-unités entières (14200) pour le contrat frontend InventoryItem.
+func milliFromQty(q float64) int64 {
+	return int64(q*1000 + 0.5)
+}
+
 func (h *FeatureHandler) buildWorkspace(ctx context.Context, tenant, station string) WSWorkspace {
 	return h.buildWorkspaceOn(ctx, h.db, tenant, station)
 }
@@ -2414,13 +2198,16 @@ func (h *FeatureHandler) buildWorkspaceOn(ctx context.Context, exec sqlQueryExec
 	if activeStationID == "" && len(stations) > 0 {
 		activeStationID = stations[0].ID
 	}
-	rows, _ = exec.QueryContext(ctx, `SELECT id,name,bay_type,status,COALESCE(current_ticket_id::text,''),to_char(updated_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM wash_bays WHERE station_id=$1 ORDER BY name`, activeStationID)
+	rows, _ = exec.QueryContext(ctx, `SELECT id,COALESCE(tenant_id::text,''),COALESCE(station_id::text,''),name,bay_type,status,COALESCE(current_ticket_id::text,''),to_char(updated_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM wash_bays WHERE station_id=$1 ORDER BY name`, activeStationID)
 	bays := make([]WSBay, 0)
 	if rows != nil {
 		defer rows.Close()
 		for rows.Next() {
 			var b WSBay
-			if err := rows.Scan(&b.ID, &b.Name, &b.BayType, &b.Status, &b.CurrentTicketID, &b.UpdatedAt); err == nil {
+			if err := rows.Scan(&b.ID, &b.TenantID, &b.StationID, &b.Name, &b.BayType, &b.Status, &b.CurrentTicketID, &b.UpdatedAt); err == nil {
+				if b.StationID == "" {
+					b.StationID = activeStationID
+				}
 				bays = append(bays, b)
 			}
 		}
@@ -2443,70 +2230,94 @@ func (h *FeatureHandler) buildWorkspaceOn(ctx context.Context, exec sqlQueryExec
 			}
 		}
 	}
-	rows, _ = exec.QueryContext(ctx, `SELECT id,name,quantity,min_threshold,unit_cost_fcfa,to_char(updated_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM inventory_items WHERE station_id=$1 ORDER BY name`, activeStationID)
+	rows, _ = exec.QueryContext(ctx, `SELECT id,COALESCE(tenant_id::text,''),COALESCE(station_id::text,''),name,unit,quantity,min_threshold,unit_cost_fcfa,to_char(updated_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM inventory_items WHERE station_id=$1 ORDER BY name`, activeStationID)
 	inventory := make([]WSInventory, 0)
 	if rows != nil {
 		defer rows.Close()
 		for rows.Next() {
 			var inv WSInventory
-			if err := rows.Scan(&inv.ID, &inv.Name, &inv.Quantity, &inv.MinThreshold, &inv.UnitCostFCFA, &inv.UpdatedAt); err == nil {
+			if err := rows.Scan(&inv.ID, &inv.TenantID, &inv.StationID, &inv.Name, &inv.Unit, &inv.Quantity, &inv.MinThreshold, &inv.UnitCostFCFA, &inv.UpdatedAt); err == nil {
+				inv.SKU = strings.ToUpper(inv.ID)
+				inv.QuantityMilli = milliFromQty(inv.Quantity)
+				inv.MinThresholdMilli = milliFromQty(inv.MinThreshold)
+				if inv.TenantID == "" {
+					inv.TenantID = tenant
+				}
+				if inv.StationID == "" {
+					inv.StationID = activeStationID
+				}
 				inventory = append(inventory, inv)
 			}
 		}
 	}
-	rows, _ = exec.QueryContext(ctx, `SELECT id,full_name,phone,specialty,status,team_role,rotation_group FROM washers WHERE station_id=$1 ORDER BY full_name`, activeStationID)
+	rows, _ = exec.QueryContext(ctx, `SELECT id,COALESCE(tenant_id::text,''),COALESCE(station_id::text,''),full_name,phone,specialty,status,team_role,rotation_group FROM washers WHERE station_id=$1 ORDER BY full_name`, activeStationID)
 	washers := make([]WSWasher, 0)
 	if rows != nil {
 		defer rows.Close()
 		for rows.Next() {
 			var w WSWasher
-			if err := rows.Scan(&w.ID, &w.FullName, &w.Phone, &w.Specialty, &w.Status, &w.TeamRole, &w.RotationGroup); err == nil {
+			if err := rows.Scan(&w.ID, &w.TenantID, &w.StationID, &w.FullName, &w.Phone, &w.Specialty, &w.Status, &w.TeamRole, &w.RotationGroup); err == nil {
+				if w.StationID == "" {
+					w.StationID = activeStationID
+				}
 				washers = append(washers, w)
 			}
 		}
 	}
-	rows, _ = exec.QueryContext(ctx, `SELECT id::text,ticket_number,license_plate,vehicle_model,category,client_name,client_phone,package_id,package_name,COALESCE(extra_options,'[]'::jsonb),COALESCE(bay_id::text,''),COALESCE(washer_id::text,''),status,base_price_fcfa,options_price_fcfa,discount_fcfa,total_fcfa,is_loyalty_free,cash_received_fcfa,change_returned_fcfa,washer_commission_fcfa,to_char(created_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"'),CASE WHEN started_at IS NULL THEN NULL ELSE to_char(started_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') END,CASE WHEN paid_at IS NULL THEN NULL ELSE to_char(paid_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') END FROM wash_tickets WHERE station_id=$1 ORDER BY created_at DESC`, activeStationID)
+	rows, _ = exec.QueryContext(ctx, `SELECT id::text,COALESCE(tenant_id::text,''),COALESCE(station_id::text,''),ticket_number,license_plate,vehicle_model,category,client_name,client_phone,package_id,package_name,COALESCE(extra_options,'[]'::jsonb),COALESCE(bay_id::text,''),COALESCE(washer_id::text,''),status,base_price_fcfa,options_price_fcfa,discount_fcfa,total_fcfa,is_loyalty_free,cash_received_fcfa,change_returned_fcfa,washer_commission_fcfa,to_char(created_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"'),CASE WHEN started_at IS NULL THEN NULL ELSE to_char(started_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') END,CASE WHEN paid_at IS NULL THEN NULL ELSE to_char(paid_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') END FROM wash_tickets WHERE station_id=$1 ORDER BY created_at DESC`, activeStationID)
 	tickets := make([]WSTicket, 0)
 	if rows != nil {
 		defer rows.Close()
 		for rows.Next() {
 			var t WSTicket
 			var opts []byte
-			if err := rows.Scan(&t.ID, &t.TicketNumber, &t.LicensePlate, &t.VehicleModel, &t.Category, &t.ClientName, &t.ClientPhone, &t.PackageID, &t.PackageName, &opts, &t.BayID, &t.WasherID, &t.Status, &t.BasePriceFCFA, &t.OptionsPriceFCFA, &t.DiscountFCFA, &t.TotalFCFA, &t.IsLoyaltyFree, &t.CashReceivedFCFA, &t.ChangeReturnedFCFA, &t.WasherCommission, &t.CreatedAt, &t.StartedAt, &t.PaidAt); err == nil {
+			if err := rows.Scan(&t.ID, &t.TenantID, &t.StationID, &t.TicketNumber, &t.LicensePlate, &t.VehicleModel, &t.Category, &t.ClientName, &t.ClientPhone, &t.PackageID, &t.PackageName, &opts, &t.BayID, &t.WasherID, &t.Status, &t.BasePriceFCFA, &t.OptionsPriceFCFA, &t.DiscountFCFA, &t.TotalFCFA, &t.IsLoyaltyFree, &t.CashReceivedFCFA, &t.ChangeReturnedFCFA, &t.WasherCommission, &t.CreatedAt, &t.StartedAt, &t.PaidAt); err == nil {
 				_ = json.Unmarshal(opts, &t.ExtraOptions)
+				if t.StationID == "" {
+					t.StationID = activeStationID
+				}
 				tickets = append(tickets, t)
 			}
 		}
 	}
-	rows, _ = exec.QueryContext(ctx, `SELECT id::text,session_id,COALESCE(ticket_id::text,''),entry_type,direction,amount_fcfa,cash_received_fcfa,change_returned_fcfa,reason,idempotency_key,operator_name,to_char(created_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM cash_ledger_entries WHERE station_id=$1 ORDER BY created_at DESC`, activeStationID)
+	rows, _ = exec.QueryContext(ctx, `SELECT id::text,COALESCE(tenant_id::text,''),COALESCE(station_id::text,''),session_id,COALESCE(ticket_id::text,''),COALESCE(parent_entry_id::text,''),entry_type,direction,amount_fcfa,cash_received_fcfa,change_returned_fcfa,reason,idempotency_key,operator_name,to_char(created_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM cash_ledger_entries WHERE station_id=$1 ORDER BY created_at DESC`, activeStationID)
 	ledger := make([]WSCashLedger, 0)
 	if rows != nil {
 		defer rows.Close()
 		for rows.Next() {
 			var l WSCashLedger
-			if err := rows.Scan(&l.ID, &l.SessionID, &l.TicketID, &l.EntryType, &l.Direction, &l.AmountFCFA, &l.CashReceivedFCFA, &l.ChangeReturnedFCFA, &l.Reason, &l.IdempotencyKey, &l.OperatorName, &l.CreatedAt); err == nil {
+			if err := rows.Scan(&l.ID, &l.TenantID, &l.StationID, &l.SessionID, &l.TicketID, &l.ParentEntryID, &l.EntryType, &l.Direction, &l.AmountFCFA, &l.CashReceivedFCFA, &l.ChangeReturnedFCFA, &l.Reason, &l.IdempotencyKey, &l.OperatorName, &l.CreatedAt); err == nil {
+				if l.StationID == "" {
+					l.StationID = activeStationID
+				}
 				ledger = append(ledger, l)
 			}
 		}
 	}
-	rows, _ = exec.QueryContext(ctx, `SELECT id::text,opened_at,CASE WHEN closed_at IS NULL THEN NULL ELSE to_char(closed_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') END,opening_float_fcfa,total_cash_in_fcfa,total_cash_out_fcfa,expected_cash_fcfa,counted_cash_fcfa,variance_fcfa,status FROM cash_sessions WHERE station_id=$1 ORDER BY opened_at DESC`, activeStationID)
+	rows, _ = exec.QueryContext(ctx, `SELECT c.id::text,COALESCE(c.tenant_id::text,''),COALESCE(c.station_id::text,''),to_char(c.opened_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"'),CASE WHEN c.closed_at IS NULL THEN NULL ELSE to_char(c.closed_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') END,c.opening_float_fcfa,c.total_cash_in_fcfa,c.total_cash_out_fcfa,(SELECT COALESCE(SUM(r.amount_fcfa),0) FROM cash_ledger_entries r WHERE r.session_id=c.id AND r.entry_type='REFUND_OUT'),c.expected_cash_fcfa,c.counted_cash_fcfa,c.variance_fcfa,(SELECT COALESCE(e.operator_name,'') FROM cash_ledger_entries e WHERE e.session_id=c.id AND e.entry_type='OPENING_FLOAT' ORDER BY e.created_at LIMIT 1),(SELECT COALESCE(e.operator_name,'') FROM cash_ledger_entries e WHERE e.session_id=c.id ORDER BY e.created_at DESC LIMIT 1),c.status FROM cash_sessions c WHERE c.station_id=$1 ORDER BY c.opened_at DESC`, activeStationID)
 	sessions := make([]WSCashSession, 0)
 	if rows != nil {
 		defer rows.Close()
 		for rows.Next() {
 			var s WSCashSession
-			if err := rows.Scan(&s.ID, &s.OpenedAt, &s.ClosedAt, &s.OpeningFloatFCFA, &s.TotalCashInFCFA, &s.TotalCashOutFCFA, &s.ExpectedCashFCFA, &s.CountedCashFCFA, &s.VarianceFCFA, &s.Status); err == nil {
+			if err := rows.Scan(&s.ID, &s.TenantID, &s.StationID, &s.OpenedAt, &s.ClosedAt, &s.OpeningFloatFCFA, &s.TotalCashInFCFA, &s.TotalCashOutFCFA, &s.TotalRefundsFCFA, &s.ExpectedCashFCFA, &s.CountedCashFCFA, &s.VarianceFCFA, &s.OpenedBy, &s.ClosedBy, &s.Status); err == nil {
+				if s.StationID == "" {
+					s.StationID = activeStationID
+				}
 				sessions = append(sessions, s)
 			}
 		}
 	}
-	rows, _ = exec.QueryContext(ctx, `SELECT license_plate,client_name,client_phone,vehicle_model,category,wash_count,total_spent_fcfa,to_char(last_visit_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM customers_loyalty WHERE tenant_id=$1 ORDER BY client_name`, tenant)
+	rows, _ = exec.QueryContext(ctx, `SELECT COALESCE(tenant_id::text,''),license_plate,client_name,client_phone,vehicle_model,category,wash_count,total_spent_fcfa,to_char(last_visit_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM customers_loyalty WHERE tenant_id=$1 ORDER BY client_name`, tenant)
 	customers := make([]WSCustomer, 0)
 	if rows != nil {
 		defer rows.Close()
 		for rows.Next() {
 			var c WSCustomer
-			if err := rows.Scan(&c.LicensePlate, &c.ClientName, &c.ClientPhone, &c.VehicleModel, &c.Category, &c.WashCount, &c.TotalSpentFCFA, &c.LastVisitAt); err == nil {
+			if err := rows.Scan(&c.TenantID, &c.LicensePlate, &c.ClientName, &c.ClientPhone, &c.VehicleModel, &c.Category, &c.WashCount, &c.TotalSpentFCFA, &c.LastVisitAt); err == nil {
+				if c.TenantID == "" {
+					c.TenantID = tenant
+				}
 				customers = append(customers, c)
 			}
 		}
@@ -2517,10 +2328,16 @@ func (h *FeatureHandler) buildWorkspaceOn(ctx context.Context, exec sqlQueryExec
 	if rows != nil {
 		defer rows.Close()
 		for rows.Next() {
-			var id_, tid, tn, plate, client, phone, carrier, prov, sender, body, trig, status, gw, rcpt, errReason, actor, created string
+			var id_, tenant_, station_, tid, tn, plate, client, phone, carrier, prov, sender, body, trig, status, gw, rcpt, errReason, actor, created string
 			var latency, cost int
-			if err := rows.Scan(&id_, &tid, &tn, &plate, &client, &phone, &carrier, &prov, &sender, &body, &trig, &status, &gw, &rcpt, &latency, &cost, &errReason, &actor, &created); err == nil {
-				smsLogs = append(smsLogs, WSSMSLog{ID: id_, TicketID: &tid, TicketNumber: tn, Plate: plate, Client: client, Phone: phone, Carrier: carrier, Provider: prov, Sender: sender, Body: body, Trigger: trig, Status: status, Gateway: gw, Receipt: rcpt, Latency: latency, Cost: cost, Error: errReason, Actor: actor, Created: created})
+			if err := rows.Scan(&id_, &tenant_, &station_, &tid, &tn, &plate, &client, &phone, &carrier, &prov, &sender, &body, &trig, &status, &gw, &rcpt, &latency, &cost, &errReason, &actor, &created); err == nil {
+				if tenant_ == "" {
+					tenant_ = tenant
+				}
+				if station_ == "" {
+					station_ = activeStationID
+				}
+				smsLogs = append(smsLogs, WSSMSLog{ID: id_, TenantID: tenant_, StationID: station_, TicketID: &tid, TicketNumber: tn, Plate: plate, Client: client, Phone: phone, Carrier: carrier, Provider: prov, Sender: sender, Body: body, Trigger: trig, Status: status, Gateway: gw, Receipt: rcpt, Latency: latency, Cost: cost, Error: errReason, Actor: actor, Created: created})
 			}
 		}
 	}
@@ -2531,7 +2348,10 @@ func (h *FeatureHandler) buildWorkspaceOn(ctx context.Context, exec sqlQueryExec
 		for rows.Next() {
 			var s WSWeeklyShift
 			var updated time.Time
-			if err := rows.Scan(&s.ID, &s.Washer, &s.Week, &s.Day, &s.Date, &s.Type, &s.Attendance, &s.Start, &s.End, &s.Check, &s.Note, &s.Actor, &updated); err == nil {
+			if err := rows.Scan(&s.ID, &s.TenantID, &s.StationID, &s.Washer, &s.Week, &s.Day, &s.Date, &s.Type, &s.Attendance, &s.Start, &s.End, &s.Check, &s.Note, &s.Actor, &updated); err == nil {
+				if s.StationID == "" {
+					s.StationID = activeStationID
+				}
 				s.Updated = updated.UTC().Format(time.RFC3339)
 				shifts = append(shifts, s)
 			}
@@ -2544,7 +2364,10 @@ func (h *FeatureHandler) buildWorkspaceOn(ctx context.Context, exec sqlQueryExec
 		for rows.Next() {
 			var l WSLeaveRequest
 			var created time.Time
-			if err := rows.Scan(&l.ID, &l.Washer, &l.Type, &l.Start, &l.End, &l.Reason, &l.Status, &l.Reviewer, &created); err == nil {
+			if err := rows.Scan(&l.ID, &l.TenantID, &l.StationID, &l.Washer, &l.Type, &l.Start, &l.End, &l.Reason, &l.Status, &l.Reviewer, &created); err == nil {
+				if l.StationID == "" {
+					l.StationID = activeStationID
+				}
 				l.Created = created.UTC().Format(time.RFC3339)
 				leaves = append(leaves, l)
 			}
@@ -2874,6 +2697,83 @@ func (h *FeatureHandler) InventoryThreshold(w http.ResponseWriter, r *http.Reque
 	_, err := h.db.ExecContext(ctx, `UPDATE inventory_items SET min_threshold=$1 WHERE id=$2 AND station_id=$3`, in.MinThreshold, itemID, station)
 	if err != nil {
 		fail(w, 500, err)
+		return
+	}
+	reply(w, 200, map[string]any{"workspace": h.buildWorkspace(ctx, tenant, station)})
+}
+
+// InventoryCreate crée un article d'inventaire pour la station active.
+func (h *FeatureHandler) InventoryCreate(w http.ResponseWriter, r *http.Request) {
+	id, tenant, station, ok := h.scope(w, r)
+	if !ok {
+		return
+	}
+	if !h.requirePermission(w, id, PermInventoryManage) {
+		return
+	}
+	ctx := r.Context()
+	var in struct {
+		Name         string  `json:"name"`
+		Unit         string  `json:"unit"`
+		Quantity     float64 `json:"quantity"`
+		MinThreshold float64 `json:"minThreshold"`
+		UnitCostFCFA int     `json:"unitCostFCFA"`
+	}
+	if !decodeBody(w, r, &in) {
+		return
+	}
+	in.Name = strings.TrimSpace(in.Name)
+	in.Unit = strings.TrimSpace(in.Unit)
+	if in.Name == "" {
+		fail(w, 400, errors.New("Nom d'article requis"))
+		return
+	}
+	if in.Unit == "" {
+		in.Unit = "unité"
+	}
+	if in.Quantity < 0 || in.MinThreshold < 0 || in.UnitCostFCFA < 0 {
+		fail(w, 400, errors.New("Valeurs négatives interdites"))
+		return
+	}
+	// inventory_items.id est une clé texte globale : on génère un identifiant
+	// unique pour éviter toute collision entre stations et locataires.
+	itemID := "inv_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
+	_, err := h.db.ExecContext(ctx, `INSERT INTO inventory_items(id,name,unit,quantity,min_threshold,unit_cost_fcfa,tenant_id,station_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, itemID, in.Name, in.Unit, in.Quantity, in.MinThreshold, in.UnitCostFCFA, tenant, station)
+	if err != nil {
+		fail(w, 500, err)
+		return
+	}
+	reply(w, 200, map[string]any{"workspace": h.buildWorkspace(ctx, tenant, station)})
+}
+
+// InventoryDelete supprime un article d'inventaire jamais consommé.
+// Un article rattaché à l'historique des consommations est refusé (409)
+// pour préserver la traçabilité.
+func (h *FeatureHandler) InventoryDelete(w http.ResponseWriter, r *http.Request) {
+	id, tenant, station, ok := h.scope(w, r)
+	if !ok {
+		return
+	}
+	if !h.requirePermission(w, id, PermInventoryManage) {
+		return
+	}
+	ctx := r.Context()
+	itemID := chi.URLParam(r, "id")
+	if itemID == "" {
+		fail(w, 400, errors.New("ID d'article requis"))
+		return
+	}
+	res, err := h.db.ExecContext(ctx, `DELETE FROM inventory_items WHERE id=$1 AND station_id=$2`, itemID, station)
+	if err != nil {
+		if strings.Contains(err.Error(), "violates foreign key") {
+			fail(w, 409, errors.New("Article déjà utilisé dans l'historique des consommations : suppression impossible"))
+			return
+		}
+		fail(w, 500, err)
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		fail(w, 404, errors.New("Article introuvable"))
 		return
 	}
 	reply(w, 200, map[string]any{"workspace": h.buildWorkspace(ctx, tenant, station)})

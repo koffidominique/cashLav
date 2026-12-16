@@ -9,7 +9,9 @@ import {
   Lock,
   Minus,
   PackagePlus,
+  Plus,
   Sliders,
+  Trash2,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -62,6 +64,14 @@ interface InventoryViewProps {
     itemId: string,
     payload: { minThreshold: number }
   ) => Promise<void>;
+  onCreateItem: (payload: {
+    name: string;
+    unit: string;
+    quantity: number;
+    minThreshold: number;
+    unitCostFCFA: number;
+  }) => Promise<void>;
+  onDeleteItem: (itemId: string) => Promise<void>;
 }
 
 export const InventoryView: React.FC<InventoryViewProps> = ({
@@ -79,6 +89,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   onRestock,
   onConsume,
   onUpdateThreshold,
+  onCreateItem,
+  onDeleteItem,
 }) => {
   const isOnline = useOnlineStatus();
   const [filter, setFilter] = useState<StockFilter>('ALL');
@@ -93,6 +105,13 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const [consumeReason, setConsumeReason] = useState('Prélèvement atelier lavage');
   const [thresholdInput, setThresholdInput] = useState<number>(5);
   const [busy, setBusy] = useState(false);
+  const [showCreateForm, setShowCreateForm] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [newUnit, setNewUnit] = useState('L');
+  const [newQty, setNewQty] = useState<number>(0);
+  const [newThreshold, setNewThreshold] = useState<number>(5);
+  const [newCost, setNewCost] = useState<number>(0);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
 
   const activeStation = workspace.stations.find((s) => s.id === workspace.activeStationId);
   const inventoryEnabled = workspace.plan.entitlements.allowInventoryModule;
@@ -158,6 +177,41 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     }
   };
 
+  const handleCreateSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isOnline || !canEditThreshold || !newName.trim()) return;
+    setBusy(true);
+    try {
+      await onCreateItem({
+        name: newName.trim(),
+        unit: newUnit.trim() || 'unité',
+        quantity: Math.max(0, newQty),
+        minThreshold: Math.max(0, newThreshold),
+        unitCostFCFA: Math.max(0, Math.round(newCost)),
+      });
+      setNewName('');
+      setNewUnit('L');
+      setNewQty(0);
+      setNewThreshold(5);
+      setNewCost(0);
+      setShowCreateForm(false);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteSubmit = async (itemId: string) => {
+    if (!isOnline || !canEditThreshold) return;
+    setBusy(true);
+    try {
+      await onDeleteItem(itemId);
+      setPendingDeleteId(null);
+      setActiveAction(null);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (!inventoryEnabled) {
     return (
       <div className="rounded-2xl bg-white dark:bg-[#131A26] erp-surface p-8 text-center space-y-3">
@@ -186,6 +240,19 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {canEditThreshold && (
+            <motion.button
+              whileHover={{ scale: 1.02 }}
+              whileTap={BUTTON_TAP}
+              type="button"
+              onClick={() => setShowCreateForm((v) => !v)}
+              disabled={!isOnline}
+              className="min-h-[38px] px-3 rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:opacity-45 text-slate-950 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Ajouter un produit</span>
+            </motion.button>
+          )}
           {browserPermission !== 'unsupported' && (
             <motion.button
               whileTap={BUTTON_TAP}
@@ -350,6 +417,95 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           )}
         </div>
       </div>
+
+      {/* Create Product Form */}
+      <AnimatePresence>
+        {showCreateForm && canEditThreshold && (
+          <motion.form
+            initial={{ opacity: 0, y: -10, scale: 0.99 }}
+            animate={{ opacity: 1, y: 0, scale: 1, transition: { duration: 0.24, ease: EASE_OUT_EXPO } }}
+            exit={{ opacity: 0, y: -8, scale: 0.99, transition: { duration: 0.16 } }}
+            onSubmit={handleCreateSubmit}
+            className="rounded-2xl bg-white dark:bg-[#131A26] erp-surface p-5 space-y-4"
+          >
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Nouveau consommable</h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Ajoutez un produit au stock de {activeStation?.name} — le seuil déclenchera les alertes automatiques.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-3">
+              <label className="space-y-1">
+                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Nom du produit</span>
+                <input
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  placeholder="Shampooing auto"
+                  required
+                  className="w-full min-h-[38px] rounded-xl bg-slate-50 dark:bg-[#0B0F17] erp-surface-sub px-3 text-sm text-slate-900 dark:text-white"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Unité</span>
+                <input
+                  value={newUnit}
+                  onChange={(e) => setNewUnit(e.target.value)}
+                  placeholder="L, kg, unité…"
+                  className="w-full min-h-[38px] rounded-xl bg-slate-50 dark:bg-[#0B0F17] erp-surface-sub px-3 text-sm text-slate-900 dark:text-white"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Quantité initiale</span>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.1"
+                  value={newQty}
+                  onChange={(e) => setNewQty(Number(e.target.value))}
+                  className="w-full min-h-[38px] rounded-xl bg-slate-50 dark:bg-[#0B0F17] erp-surface-sub px-3 text-sm font-mono text-slate-900 dark:text-white"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Seuil d’alerte</span>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.1"
+                  value={newThreshold}
+                  onChange={(e) => setNewThreshold(Number(e.target.value))}
+                  className="w-full min-h-[38px] rounded-xl bg-slate-50 dark:bg-[#0B0F17] erp-surface-sub px-3 text-sm font-mono text-slate-900 dark:text-white"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Coût unitaire (FCFA)</span>
+                <input
+                  type="number"
+                  min={0}
+                  value={newCost}
+                  onChange={(e) => setNewCost(Number(e.target.value))}
+                  className="w-full min-h-[38px] rounded-xl bg-slate-50 dark:bg-[#0B0F17] erp-surface-sub px-3 text-sm font-mono text-slate-900 dark:text-white"
+                />
+              </label>
+            </div>
+            <div className="flex gap-2 justify-end">
+              <button
+                type="button"
+                onClick={() => setShowCreateForm(false)}
+                className="min-h-[36px] px-4 rounded-xl erp-surface-sub text-xs text-slate-600 dark:text-slate-300 cursor-pointer"
+              >
+                Annuler
+              </button>
+              <button
+                type="submit"
+                disabled={busy || !isOnline || !newName.trim()}
+                className="min-h-[36px] px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-45 text-slate-950 text-xs font-semibold cursor-pointer"
+              >
+                Ajouter le produit
+              </button>
+            </div>
+          </motion.form>
+        )}
+      </AnimatePresence>
 
       {/* Product Cards Grid */}
       {visibleItems.length === 0 ? (
@@ -558,6 +714,24 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                       </button>
                     </div>
                   </form>
+                ) : pendingDeleteId === item.id ? (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPendingDeleteId(null)}
+                      className="flex-1 min-h-[40px] rounded-xl erp-surface-sub text-xs text-slate-600 dark:text-slate-300 cursor-pointer"
+                    >
+                      Annuler
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteSubmit(item.id)}
+                      disabled={busy || !isOnline}
+                      className="flex-1 min-h-[40px] rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-45 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      Supprimer
+                    </button>
+                  </div>
                 ) : (
                   <div className="flex items-center gap-2">
                     <motion.button
@@ -608,6 +782,19 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                         className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl erp-surface-sub text-slate-500 hover:text-cyan-500 disabled:opacity-45 cursor-pointer"
                       >
                         <Sliders className="w-4 h-4" />
+                      </motion.button>
+                    )}
+                    {canEditThreshold && (
+                      <motion.button
+                        whileTap={BUTTON_TAP}
+                        type="button"
+                        disabled={!isOnline}
+                        title="Supprimer l’article du stock"
+                        aria-label="Supprimer l’article"
+                        onClick={() => setPendingDeleteId(item.id)}
+                        className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl erp-surface-sub text-slate-500 hover:text-rose-500 disabled:opacity-45 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
                       </motion.button>
                     )}
                   </div>

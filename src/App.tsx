@@ -60,6 +60,7 @@ import {
   addCashExpense,
   closeCashRegister,
   consumeInventoryItem,
+  createInventoryItem,
   createOrder,
   createStation,
   createStationBay,
@@ -68,6 +69,7 @@ import {
   createSubscriptionRequest,
   createSubscriptionUpgradeRequest,
   createWasher,
+  deleteInventoryItem,
   fetchAnalyticsOverview,
   fetchWorkspace,
   generateWeeklyRotation,
@@ -1053,6 +1055,12 @@ export default function App() {
                       onUpdateThreshold={(id, payload) =>
                         runMutation(() => updateInventoryThreshold(sessionCtx, id, payload))
                       }
+                      onCreateItem={(payload) =>
+                        runMutation(() => createInventoryItem(sessionCtx, payload))
+                      }
+                      onDeleteItem={(id) =>
+                        runMutation(() => deleteInventoryItem(sessionCtx, id))
+                      }
                     /></Suspense>
                   )}
                   {activeTab === 'clients' && <Suspense fallback={<div className="h-64 rounded-2xl bg-white dark:bg-[#131A26] erp-surface animate-pulse" />}><ClientsTariffsView workspace={workspace} sessionCtx={sessionCtx} /></Suspense>}
@@ -1084,8 +1092,14 @@ export default function App() {
                       onSendSms={sendSms}
                       sessionCtx={sessionCtx}
                       onResetDemo={async () => {
-                        await resetDemoData(sessionCtx);
-                        await refreshData(sessionCtx, scope, period);
+                        try {
+                          setErrorMsg('');
+                          await resetDemoData(sessionCtx);
+                          await refreshData(sessionCtx, scope, period);
+                        } catch (err) {
+                          setErrorMsg(err instanceof Error ? err.message : 'Erreur opérationnelle');
+                          throw err;
+                        }
                       }}
                       onSubmitSubscriptionRequest={(action, payload) =>
                         (action === 'new'
