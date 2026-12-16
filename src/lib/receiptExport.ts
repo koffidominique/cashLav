@@ -115,7 +115,7 @@ export function buildWashReceiptData(
     reference: matchedLedger?.id ?? ticket.ticketNumber,
     issuedAt: ticket.paidAt ?? matchedLedger?.createdAt ?? ticket.createdAt,
     tenantName: workspace.tenant.name,
-    stationName: station?.name ?? 'Station IvoireWash',
+    stationName: station?.name ?? 'Station WashPilot',
     stationCode: station?.code ?? 'ST-01',
     commune: station?.commune ?? 'Abidjan',
     ticketNumber: ticket.ticketNumber,
@@ -158,7 +158,7 @@ export function buildClosureReceiptData(
     reference: session.id.toUpperCase(),
     issuedAt: session.closedAt ?? new Date().toISOString(),
     tenantName: workspace.tenant.name,
-    stationName: station?.name ?? 'Station IvoireWash',
+    stationName: station?.name ?? 'Station WashPilot',
     stationCode: station?.code ?? 'ST-01',
     commune: station?.commune ?? 'Abidjan',
     sessionId: session.id,
@@ -360,7 +360,7 @@ function generateA4PDF(data: ReceiptDocumentData, JSBlob: typeof import('jspdf')
   doc.setFontSize(10);
   doc.setTextColor(148, 163, 184);
   doc.text(pdfSafeText(`${data.stationName} (${data.stationCode}) | ${data.commune}`), 16, 25);
-  doc.text(pdfSafeText('IvoireWash ERP | Gestion Station Lavage Cote d\'Ivoire'), 16, 31);
+  doc.text(pdfSafeText('WashPilot ERP | Gestion Station Lavage Cote d\'Ivoire'), 16, 31);
 
   doc.setTextColor(34, 211, 238);
   doc.setFont('helvetica', 'bold');
@@ -500,7 +500,7 @@ function generateA4PDF(data: ReceiptDocumentData, JSBlob: typeof import('jspdf')
       16,
       274
     );
-    doc.text('IvoireWash ERP - Recu officiel client', 16, 280);
+    doc.text('WashPilot ERP - Recu officiel client', 16, 280);
 
     const filename = `Recu-${data.ticketNumber}-A4.pdf`;
     doc.save(filename);

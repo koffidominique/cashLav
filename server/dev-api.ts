@@ -1,5 +1,5 @@
 /**
- * Serveur API de démonstration IvoireWash (Node/tsx).
+ * Serveur API de démonstration WashPilot (Node/tsx).
  *
  * Implémente fidèlement le contrat HTTP `/api/v1/*` du backend Go
  * (backend-go/internal/handlers) sur l'état ERP de démonstration persistant
@@ -205,7 +205,7 @@ const DEMO_USERS: Record<string, DemoUser> = {
   'gerant@lagunesclean.ci': { fullName: 'Gérant Lagunes Clean', role: 'TENANT_ADMIN', tenantId: 'tenant-lagunes', stationId: 'st-cocody' },
   'manager@lagunesclean.ci': { fullName: 'Manager Cocody', role: 'STATION_MANAGER', tenantId: 'tenant-lagunes', stationId: 'st-cocody' },
   'caisse@lagunesclean.ci': { fullName: 'Caissier Comptoir', role: 'CASHIER', tenantId: 'tenant-lagunes', stationId: 'st-cocody' },
-  'superadmin@washflow.ci': { fullName: 'SuperAdmin IvoireWash', role: 'SUPERADMIN', tenantId: '', stationId: '' },
+  'superadmin@washflow.ci': { fullName: 'SuperAdmin WashPilot', role: 'SUPERADMIN', tenantId: '', stationId: '' },
   'gerant@baoulewash.ci': { fullName: 'Gérant Baôlé Wash', role: 'TENANT_ADMIN', tenantId: 'tenant-bouake', stationId: 'st-bouake-1' },
 };
 
@@ -783,7 +783,7 @@ route('PATCH', '/api/v1/app/orders/:id/status', (_req, res, params, body, ident)
       clientName: ticket.clientName,
       vehicleModel: ticket.vehicleModel,
       licensePlate: ticket.licensePlate,
-      stationName: station?.name ?? 'IvoireWash',
+      stationName: station?.name ?? 'WashPilot',
       ticketNumber: ticket.ticketNumber,
       totalFCFA: ticket.totalFCFA,
     });
@@ -1226,6 +1226,9 @@ route('PATCH', '/api/v1/app/settings/company', (req, res, _p, body, ident) => {
   if (!tenant) return fail(res, 404, 'Entreprise introuvable');
   if (typeof body?.tenantName === 'string' && body.tenantName.trim()) tenant.name = body.tenantName.trim();
   if (typeof body?.ownerEmail === 'string' && body.ownerEmail.trim()) tenant.ownerEmail = body.ownerEmail.trim();
+  // Marque blanche : chaîne vide = retour à la marque standard WashPilot
+  if (typeof body?.appName === 'string') tenant.appName = body.appName.trim() || undefined;
+  if (typeof body?.appLogo === 'string') tenant.appLogo = body.appLogo.trim() || undefined;
   const stationId = (stationOf(req, ident)) || ident.stationId;
   const station = state.stations.find((s) => s.id === stationId);
   if (station) {
@@ -1348,7 +1351,7 @@ route('POST', '/api/v1/app/sms/send', (req, res, _p, body, ident) => {
       clientName,
       vehicleModel: ticket?.vehicleModel ?? '',
       licensePlate: ticket?.licensePlate ?? '',
-      stationName: station?.name ?? 'IvoireWash',
+      stationName: station?.name ?? 'WashPilot',
       ticketNumber: ticket?.ticketNumber ?? '',
       totalFCFA: ticket?.totalFCFA ?? 0,
     });
@@ -2176,7 +2179,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`✓ API démo IvoireWash démarrée sur http://0.0.0.0:${PORT}`);
+  console.log(`✓ API démo WashPilot démarrée sur http://0.0.0.0:${PORT}`);
   console.log(`  Auth: n'importe quel e-mail/mot de passe (comptes démo: gerant@lagunesclean.ci, superadmin@washflow.ci, …)`);
   console.log(`  État: ${path.relative(process.cwd(), process.env.ERP_DATA_FILE || '.data/washflow-v2-state.json')}`);
 });

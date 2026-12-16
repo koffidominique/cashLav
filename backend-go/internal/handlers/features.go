@@ -1048,6 +1048,8 @@ type WSTenant struct {
 	OwnerEmail         string `json:"ownerEmail"`
 	SubscriptionEndsAt string `json:"subscriptionEndsAt"`
 	CreatedAt          string `json:"createdAt"`
+	AppName            string `json:"appName,omitempty"`
+	AppLogo            string `json:"appLogo,omitempty"`
 }
 
 type WSPlanEntitlements struct {
@@ -2178,7 +2180,7 @@ func (h *FeatureHandler) buildWorkspace(ctx context.Context, tenant, station str
 
 func (h *FeatureHandler) buildWorkspaceOn(ctx context.Context, exec sqlQueryExecutor, tenant, station string) WSWorkspace {
 	var tenantRow WSTenant
-	_ = exec.QueryRowContext(ctx, `SELECT t.id::text,t.name,t.slug,t.plan_code,t.status,t.owner_email,COALESCE((SELECT to_char(s.ends_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM subscriptions s WHERE s.tenant_id=t.id ORDER BY s.ends_at DESC LIMIT 1),''),to_char(t.created_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM tenants t WHERE t.id=$1`, tenant).Scan(&tenantRow.ID, &tenantRow.Name, &tenantRow.Slug, &tenantRow.PlanCode, &tenantRow.Status, &tenantRow.OwnerEmail, &tenantRow.SubscriptionEndsAt, &tenantRow.CreatedAt)
+	_ = exec.QueryRowContext(ctx, `SELECT t.id::text,t.name,t.slug,t.plan_code,t.status,t.owner_email,COALESCE((SELECT to_char(s.ends_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM subscriptions s WHERE s.tenant_id=t.id ORDER BY s.ends_at DESC LIMIT 1),''),to_char(t.created_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"'),COALESCE(t.app_name,''),COALESCE(t.app_logo,'') FROM tenants t WHERE t.id=$1`, tenant).Scan(&tenantRow.ID, &tenantRow.Name, &tenantRow.Slug, &tenantRow.PlanCode, &tenantRow.Status, &tenantRow.OwnerEmail, &tenantRow.SubscriptionEndsAt, &tenantRow.CreatedAt, &tenantRow.AppName, &tenantRow.AppLogo)
 	var planRow WSPlan
 	var planEntitlements []byte
 	_ = exec.QueryRowContext(ctx, `SELECT code,name,COALESCE(description,''),COALESCE(monthly_price_fcfa,0),entitlements,to_char(updated_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM subscription_plans WHERE code=$1`, tenantRow.PlanCode).Scan(&planRow.Code, &planRow.Name, &planRow.Description, &planRow.MonthlyPriceFCFA, &planEntitlements, &planRow.UpdatedAt)
@@ -2788,6 +2790,10 @@ type SettingsCompanyInput struct {
 	Phone              string `json:"phone,omitempty"`
 	ReceiptFooter      string `json:"receiptFooter,omitempty"`
 	DefaultOpeningFloat int   `json:"defaultOpeningFloatFCFA,omitempty"`
+	// Marque blanche : pointeurs pour distinguer « non envoyé » (nil) de
+	// « vider et revenir à la marque standard » (pointeur sur chaîne vide).
+	AppName *string `json:"appName,omitempty"`
+	AppLogo *string `json:"appLogo,omitempty"`
 }
 
 func (h *FeatureHandler) SettingsCompany(w http.ResponseWriter, r *http.Request) {
@@ -2807,7 +2813,7 @@ func (h *FeatureHandler) SettingsCompany(w http.ResponseWriter, r *http.Request)
 		fail(w, 400, errors.New("Fond de caisse par défaut invalide"))
 		return
 	}
-	if (in.TenantName != "" || in.OwnerEmail != "") && id.Role != "TENANT_ADMIN" && id.Role != "OWNER" {
+	if (in.TenantName != "" || in.OwnerEmail != "" || in.AppName != nil || in.AppLogo != nil) && id.Role != "TENANT_ADMIN" && id.Role != "OWNER" {
 		fail(w, 403, errors.New("Seul l'administrateur de l'entreprise peut modifier ses informations"))
 		return
 	}
@@ -2819,6 +2825,20 @@ func (h *FeatureHandler) SettingsCompany(w http.ResponseWriter, r *http.Request)
 	defer tx.Rollback()
 	if in.TenantName != "" || in.OwnerEmail != "" {
 		_, err = tx.ExecContext(ctx, `UPDATE tenants SET name=COALESCE(NULLIF($1,''),name),owner_email=COALESCE(NULLIF($2,''),owner_email) WHERE id=$3`, in.TenantName, in.OwnerEmail, tenant)
+		if err != nil {
+			fail(w, 500, err)
+			return
+		}
+	}
+	if in.AppName != nil {
+		_, err = tx.ExecContext(ctx, `UPDATE tenants SET app_name=NULLIF($1,'') WHERE id=$2`, strings.TrimSpace(*in.AppName), tenant)
+		if err != nil {
+			fail(w, 500, err)
+			return
+		}
+	}
+	if in.AppLogo != nil {
+		_, err = tx.ExecContext(ctx, `UPDATE tenants SET app_logo=NULLIF($1,'') WHERE id=$2`, strings.TrimSpace(*in.AppLogo), tenant)
 		if err != nil {
 			fail(w, 500, err)
 			return

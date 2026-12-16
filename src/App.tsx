@@ -55,6 +55,7 @@ import { useOfflineCashQueue } from './hooks/useOfflineCashQueue.ts';
 import { useStockAlerts } from './hooks/useStockAlerts.ts';
 import { useAnalyticsEvents } from './hooks/useAnalyticsEvents.ts';
 import { enqueueOfflineCashPayment } from './lib/offlineCashQueue.ts';
+import { appLogoOf, appNameOf } from './lib/branding.ts';
 import { authConfig, clearAuth, hasPendingAuthCallback, logout, restoreAuth, type AuthSession } from './lib/auth.ts';
 import {
   addCashExpense,
@@ -531,7 +532,12 @@ export default function App() {
         <div className="min-h-screen bg-slate-50 dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100 flex flex-col">
           <header className="sticky top-0 z-30 h-16 bg-slate-50/90 dark:bg-[#0B0F17]/90 backdrop-blur-md border-b border-slate-200 dark:border-white/[0.10] px-6 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <span className="font-display text-base font-bold text-slate-900 dark:text-white whitespace-nowrap">IvoireWash SuperAdmin</span>
+              <div className="brand-conic-frame brand-conic-static w-9 h-9 rounded-xl shrink-0">
+                <div className="brand-conic-inner rounded-[10px] bg-white overflow-hidden flex items-center justify-center">
+                  <img src="/images/washpilot-mark.png" alt="" className="w-full h-full object-contain p-0.5" />
+                </div>
+              </div>
+              <span className="font-display text-base font-bold text-slate-900 dark:text-white whitespace-nowrap">WashPilot SuperAdmin</span>
               <span className="hidden sm:inline text-xs text-slate-500 dark:text-slate-400 truncate">Console du propriétaire de la plateforme · Espèces FCFA</span>
             </div>
             <div className="flex items-center gap-2">
@@ -573,11 +579,23 @@ export default function App() {
         <aside className="hidden lg:flex lg:w-68 lg:flex-col lg:fixed lg:inset-y-0 bg-white dark:bg-[#101622] border-r border-slate-200 dark:border-white/[0.10] shadow-[10px_0_32px_-12px_rgba(2,6,23,0.12)] dark:shadow-[14px_0_40px_-10px_rgba(0,0,0,0.75)] px-4 py-5 justify-between overflow-y-auto z-20">
           <div className="space-y-5">
             <div className="px-2">
-              <div className="font-display text-xl font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
-                IvoireWash ERP
-              </div>
-              <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-                {workspace?.tenant?.name ?? (authMode === 'supabase' ? 'Espace sécurisé' : 'Lagunes Auto Clean CI')}
+              <div className="flex items-center gap-2.5">
+                <div className="brand-conic-frame brand-conic-static w-10 h-10 rounded-2xl shrink-0">
+                  <div className="brand-conic-inner rounded-[14px] bg-white overflow-hidden flex items-center justify-center">
+                    <img src={appLogoOf(workspace?.tenant)} alt="" className="w-full h-full object-contain p-0.5" />
+                  </div>
+                </div>
+                <div className="min-w-0">
+                  <div className="font-display text-xl font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap truncate">
+                    {appNameOf(workspace?.tenant)}
+                    <span className="ml-1.5 align-middle inline-flex items-center rounded-md bg-cyan-500/12 border border-cyan-500/35 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.14em] text-cyan-600 dark:text-cyan-300">
+                      ERP
+                    </span>
+                  </div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                    {workspace?.tenant?.name ?? (authMode === 'supabase' ? 'Espace sécurisé' : 'Lagunes Auto Clean CI')}
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -736,8 +754,15 @@ export default function App() {
         <div className="flex-1 lg:pl-68 flex flex-col min-w-0 pb-20 lg:pb-8 pb-mobile-nav-safe">
           <header className="sticky top-0 z-30 h-14 sm:h-16 bg-slate-50/90 dark:bg-[#0B0F17]/90 backdrop-blur-md border-b border-slate-200 dark:border-white/[0.10] shadow-[0_8px_24px_-12px_rgba(2,6,23,0.18)] dark:shadow-[0_12px_32px_-12px_rgba(0,0,0,0.8)] px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
-              <span className="lg:hidden font-display text-base font-bold text-slate-900 dark:text-white whitespace-nowrap shrink-0">
-                IvoireWash
+              <span className="lg:hidden flex items-center gap-2 shrink-0">
+                <span className="brand-conic-frame brand-conic-static w-8 h-8 rounded-xl">
+                  <span className="brand-conic-inner rounded-[10px] bg-white overflow-hidden flex items-center justify-center">
+                    <img src={appLogoOf(workspace?.tenant)} alt="" className="w-full h-full object-contain p-0.5" />
+                  </span>
+                </span>
+                <span className="font-display text-base font-bold text-slate-900 dark:text-white whitespace-nowrap">
+                  {appNameOf(workspace?.tenant)}
+                </span>
               </span>
               <span className="hidden lg:inline text-sm font-semibold text-slate-900 dark:text-white truncate">
                 {activeNav.label}

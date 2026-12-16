@@ -673,6 +673,8 @@ export async function updateCompanyStationSettings(
     phone?: string;
     receiptFooter?: string;
     defaultOpeningFloatFCFA?: number;
+    appName?: string;
+    appLogo?: string;
   }
 ): Promise<WorkspaceSnapshot> {
   const res = await request<{ workspace: WorkspaceSnapshot }>('/api/v1/app/settings/company', ctx, {
