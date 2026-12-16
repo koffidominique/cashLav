@@ -1,0 +1,6 @@
+{
+  "name": "IvoireWash ERP",
+  "description": "ERP de gestion de station de lavage automobile en Côte d'Ivoire : file d'attente, baies en temps réel, caisse espèces FCFA, commissions laveurs, stocks et analytique.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

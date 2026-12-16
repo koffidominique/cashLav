@@ -1,0 +1,935 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
+import {
+  Banknote,
+  Building2,
+  CarFront,
+  Droplets,
+  LayoutDashboard,
+  MapPin,
+  Menu,
+  Moon,
+  Package,
+  Plus,
+  Settings,
+  ShieldCheck,
+  Sun,
+  Users,
+  X,
+} from 'lucide-react';
+import { BaysQueueView } from './components/BaysQueueView.tsx';
+import { CashCheckoutModal } from './components/CashCheckoutModal.tsx';
+import { CashRegisterView } from './components/CashRegisterView.tsx';
+import { ClientsTariffsView } from './components/ClientsTariffsView.tsx';
+import { DashboardView } from './components/DashboardView.tsx';
+import { InventoryView } from './components/InventoryView.tsx';
+import { NewTicketModal } from './components/NewTicketModal.tsx';
+import { OfflineIndicator } from './components/OfflineIndicator.tsx';
+import { PWAInstallButton } from './components/PWAInstallButton.tsx';
+import { ReceiptExportModal } from './components/ReceiptExportModal.tsx';
+import { SettingsView } from './components/SettingsView.tsx';
+import { SuperAdminView } from './components/SuperAdminView.tsx';
+import { WashersView } from './components/WashersView.tsx';
+import type { ReceiptDocumentData } from './lib/receiptExport.ts';
+import { useOnlineStatus } from './hooks/useOnlineStatus.ts';
+import { useOfflineCashQueue } from './hooks/useOfflineCashQueue.ts';
+import { enqueueOfflineCashPayment } from './lib/offlineCashQueue.ts';
+import {
+  addCashExpense,
+  closeCashRegister,
+  createOrder,
+  createStation,
+  createStationBay,
+  createWasher,
+  fetchAnalyticsOverview,
+  fetchWorkspace,
+  getCachedWorkspace,
+  openCashRegister,
+  recordCashPayment,
+  recordCompensatingRefund,
+  recordWasherPayouts,
+  resetDemoData,
+  restockInventoryItem,
+  updateBayStatus,
+  updateCompanyStationSettings,
+  updateOrderStatus,
+  updateStationBayConfig,
+  updateTariffsSettings,
+  updateWasherStatus,
+  type SessionContext,
+} from './lib/api.ts';
+import {
+  BUTTON_HOVER,
+  BUTTON_TAP,
+  MODAL_BACKDROP,
+  MODAL_PANEL,
+  SPRING_MODAL,
+  SPRING_SNAPPY,
+  VIEW_VARIANTS,
+} from './lib/motion.ts';
+import type {
+  AnalyticsOverview,
+  UserRole,
+  WashTicket,
+  WorkspaceSnapshot,
+} from './types/erp.ts';
+
+type NavTab =
+  | 'dashboard'
+  | 'bays'
+  | 'cash'
+  | 'washers'
+  | 'inventory'
+  | 'clients'
+  | 'settings'
+  | 'superadmin';
+
+const TENANT_OPTIONS = [
+  { id: 'tenant-lagunes', label: 'Lagunes Auto Clean CI (5 stations)', defaultStation: 'st-cocody' },
+  { id: 'tenant-bouake', label: 'Baoulé Express Wash (Bouaké)', defaultStation: 'st-bouake-1' },
+];
+
+const ROLE_OPTIONS: Array<{ role: UserRole; label: string; email: string }> = [
+  { role: 'TENANT_ADMIN', label: 'Gérant Entreprise', email: 'gerant@lagunesclean.ci' },
+  { role: 'STATION_MANAGER', label: 'Manager Station', email: 'manager@lagunesclean.ci' },
+  { role: 'CASHIER', label: 'Caissier Comptoir', email: 'caisse@lagunesclean.ci' },
+  { role: 'SUPERADMIN', label: 'SuperAdmin SaaS', email: 'superadmin@washflow.ci' },
+];
+
+const NAV_ITEMS: Array<{
+  id: NavTab;
+  label: string;
+  shortLabel: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: 'dashboard', label: 'Tableau de bord', shortLabel: 'Accueil', icon: LayoutDashboard },
+  { id: 'bays', label: 'Baies & File', shortLabel: 'Baies', icon: CarFront },
+  { id: 'cash', label: 'Caisse & Grand livre', shortLabel: 'Caisse', icon: Banknote },
+  { id: 'washers', label: 'Équipe Laveurs', shortLabel: 'Équipe', icon: Users },
+  { id: 'inventory', label: 'Stocks Produits', shortLabel: 'Stocks', icon: Package },
+  { id: 'clients', label: 'Clients & Tarifs', shortLabel: 'Clients', icon: Droplets },
+  { id: 'settings', label: 'Paramètres', shortLabel: 'Réglages', icon: Settings },
+  { id: 'superadmin', label: 'SuperAdmin SaaS', shortLabel: 'SaaS', icon: ShieldCheck },
+];
+
+export default function App() {
+  const isOnline = useOnlineStatus();
+  const [sessionCtx, setSessionCtx] = useState<SessionContext>({
+    tenantId: 'tenant-lagunes',
+    stationId: 'st-cocody',
+    actorRole: 'TENANT_ADMIN',
+    actorEmail: 'gerant@lagunesclean.ci',
+  });
+
+  const [workspace, setWorkspace] = useState<WorkspaceSnapshot | null>(() =>
+    getCachedWorkspace('tenant-lagunes', 'st-cocody')
+  );
+  const [analytics, setAnalytics] = useState<AnalyticsOverview | null>(null);
+  const [period, setPeriod] = useState<'today' | '7d' | '30d'>('7d');
+  const [scope, setScope] = useState<'station' | 'ALL'>('ALL');
+  const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
+  const [errorMsg, setErrorMsg] = useState('');
+
+  const [showNewTicket, setShowNewTicket] = useState(false);
+  const [defaultBayId, setDefaultBayId] = useState<string | undefined>(undefined);
+  const [checkoutTicket, setCheckoutTicket] = useState<WashTicket | null>(null);
+  const [receiptData, setReceiptData] = useState<ReceiptDocumentData | null>(null);
+  const [showMobileMenu, setShowMobileMenu] = useState(false);
+
+  const [showNewStationModal, setShowNewStationModal] = useState(false);
+  const [newStationName, setNewStationName] = useState('');
+  const [newStationCommune, setNewStationCommune] = useState('');
+
+  const [isDark, setIsDark] = useState<boolean>(() => {
+    const saved = localStorage.getItem('ivoirewash_theme');
+    return saved ? saved === 'dark' : true;
+  });
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (isDark) {
+      root.classList.add('dark');
+      localStorage.setItem('ivoirewash_theme', 'dark');
+    } else {
+      root.classList.remove('dark');
+      localStorage.setItem('ivoirewash_theme', 'light');
+    }
+  }, [isDark]);
+
+  const refreshData = useCallback(
+    async (ctx: SessionContext, currentScope: 'station' | 'ALL', currentPeriod: 'today' | '7d' | '30d') => {
+      try {
+        const [ws, an] = await Promise.all([
+          fetchWorkspace(ctx),
+          fetchAnalyticsOverview(
+            ctx,
+            currentScope === 'ALL' ? 'ALL' : ctx.stationId,
+            currentPeriod
+          ),
+        ]);
+        setWorkspace(ws);
+        setAnalytics(an);
+        if (ws.activeStationId !== ctx.stationId) {
+          setSessionCtx((prev) => ({ ...prev, stationId: ws.activeStationId }));
+        }
+      } catch (err) {
+        if (!getCachedWorkspace(ctx.tenantId, ctx.stationId)) {
+          setErrorMsg(err instanceof Error ? err.message : 'Impossible de charger les données.');
+        }
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    refreshData(sessionCtx, scope, period);
+  }, [sessionCtx.tenantId, sessionCtx.stationId, scope, period, refreshData]);
+
+  useEffect(() => {
+    if (typeof EventSource === 'undefined') return;
+    const es = new EventSource(
+      `/api/v1/events?tenantId=${encodeURIComponent(sessionCtx.tenantId)}`
+    );
+    const onUpdated = () => {
+      refreshData(sessionCtx, scope, period);
+    };
+    es.addEventListener('erp_updated', onUpdated);
+    return () => {
+      es.removeEventListener('erp_updated', onUpdated);
+      es.close();
+    };
+  }, [sessionCtx.tenantId, sessionCtx.stationId, scope, period, refreshData]);
+
+  const offlineQueue = useOfflineCashQueue(
+    sessionCtx.tenantId,
+    useCallback(
+      (ws: WorkspaceSnapshot) => {
+        setWorkspace(ws);
+        fetchAnalyticsOverview(
+          sessionCtx,
+          scope === 'ALL' ? 'ALL' : ws.activeStationId,
+          period
+        )
+          .then(setAnalytics)
+          .catch(() => {});
+      },
+      [sessionCtx, scope, period]
+    )
+  );
+
+  const runMutation = async (fn: () => Promise<WorkspaceSnapshot>) => {
+    try {
+      setErrorMsg('');
+      const updated = await fn();
+      setWorkspace(updated);
+      const an = await fetchAnalyticsOverview(
+        sessionCtx,
+        scope === 'ALL' ? 'ALL' : updated.activeStationId,
+        period
+      );
+      setAnalytics(an);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erreur opérationnelle';
+      setErrorMsg(msg);
+      throw err;
+    }
+  };
+
+  const handleRoleChange = (role: UserRole) => {
+    const opt = ROLE_OPTIONS.find((r) => r.role === role) ?? ROLE_OPTIONS[0];
+    setSessionCtx((prev) => ({ ...prev, actorRole: role, actorEmail: opt.email }));
+    if (role === 'SUPERADMIN') {
+      setActiveTab('superadmin');
+    } else if (activeTab === 'superadmin') {
+      setActiveTab('dashboard');
+    }
+  };
+
+  const handleTenantSwitch = (tenantId: string, preferredStationId?: string) => {
+    const preset = TENANT_OPTIONS.find((t) => t.id === tenantId);
+    const nextStation = preferredStationId || preset?.defaultStation || '';
+    setSessionCtx((prev) => ({ ...prev, tenantId, stationId: nextStation }));
+    setScope('ALL');
+  };
+
+  const handleCreateStation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newStationName.trim() || !newStationCommune.trim()) return;
+    try {
+      await runMutation(() =>
+        createStation(sessionCtx, {
+          name: newStationName.trim(),
+          commune: newStationCommune.trim(),
+        })
+      );
+      setNewStationName('');
+      setNewStationCommune('');
+      setShowNewStationModal(false);
+    } catch {
+      // errorMsg already set by runMutation
+    }
+  };
+
+  const openNewTicket = (bayId?: string) => {
+    setDefaultBayId(bayId);
+    setShowNewTicket(true);
+  };
+
+  const openSession = workspace?.cashSessions.find((s) => s.status === 'OUVERTE');
+  const activeStation = workspace?.stations.find((s) => s.id === workspace.activeStationId);
+  const visibleNavItems = NAV_ITEMS.filter(
+    (item) => item.id !== 'superadmin' || sessionCtx.actorRole === 'SUPERADMIN'
+  );
+  const activeNav = NAV_ITEMS.find((n) => n.id === activeTab) ?? NAV_ITEMS[0];
+
+  return (
+    <MotionConfig reducedMotion="user">
+      <div className="min-h-screen bg-slate-50 dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100 flex flex-col lg:flex-row">
+        {/* Desktop Sidebar */}
+        <aside className="hidden lg:flex lg:w-68 lg:flex-col lg:fixed lg:inset-y-0 bg-white dark:bg-[#101622] border-r border-slate-200 dark:border-white/[0.10] shadow-[10px_0_32px_-12px_rgba(2,6,23,0.12)] dark:shadow-[14px_0_40px_-10px_rgba(0,0,0,0.75)] px-4 py-5 justify-between overflow-y-auto z-20">
+          <div className="space-y-5">
+            <div className="px-2">
+              <div className="font-display text-xl font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
+                IvoireWash ERP
+              </div>
+              <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                {workspace?.tenant.name ?? 'Lagunes Auto Clean CI'}
+              </div>
+            </div>
+
+            {/* Station & Context Switchers */}
+            <div className="space-y-2.5 px-1">
+              <div>
+                <div className="flex items-center justify-between text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  <span className="inline-flex items-center gap-1">
+                    <MapPin className="w-3 h-3 text-cyan-500" /> Station active
+                  </span>
+                  {(sessionCtx.actorRole === 'TENANT_ADMIN' ||
+                    sessionCtx.actorRole === 'SUPERADMIN') && (
+                    <motion.button
+                      whileHover={{ scale: 1.05 }}
+                      whileTap={{ scale: 0.95 }}
+                      type="button"
+                      disabled={!isOnline}
+                      onClick={() => setShowNewStationModal(true)}
+                      className="text-cyan-500 hover:underline disabled:opacity-45 cursor-pointer"
+                    >
+                      + Station
+                    </motion.button>
+                  )}
+                </div>
+                <select
+                  value={workspace?.activeStationId ?? sessionCtx.stationId}
+                  onChange={(e) =>
+                    setSessionCtx((prev) => ({ ...prev, stationId: e.target.value }))
+                  }
+                  className="w-full min-h-[40px] rounded-xl bg-slate-50 dark:bg-[#0B0F17] erp-surface-sub px-2.5 text-xs font-medium text-slate-900 dark:text-white focus:outline-none focus:border-cyan-500"
+                >
+                  {(workspace?.stations ?? []).map((st) => (
+                    <option key={st.id} value={st.id}>
+                      {st.name} ({st.commune})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  <Building2 className="w-3 h-3 text-cyan-500" /> Entreprise (Isolation)
+                </label>
+                <select
+                  value={sessionCtx.tenantId}
+                  onChange={(e) => handleTenantSwitch(e.target.value)}
+                  className="w-full min-h-[38px] rounded-xl bg-slate-50 dark:bg-[#0B0F17] erp-surface-sub px-2.5 text-xs text-slate-700 dark:text-slate-300 focus:outline-none focus:border-cyan-500"
+                >
+                  {TENANT_OPTIONS.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Profil RBAC actif
+                </label>
+                <select
+                  value={sessionCtx.actorRole}
+                  onChange={(e) => handleRoleChange(e.target.value as UserRole)}
+                  className="w-full min-h-[38px] rounded-xl bg-slate-50 dark:bg-[#0B0F17] erp-surface-sub px-2.5 text-xs text-slate-700 dark:text-slate-300 focus:outline-none focus:border-cyan-500"
+                >
+                  {ROLE_OPTIONS.map((r) => (
+                    <option key={r.role} value={r.role}>
+                      {r.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <nav className="space-y-1.5" aria-label="Navigation principale">
+              {visibleNavItems.map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                  <motion.button
+                    key={item.id}
+                    type="button"
+                    whileHover={{ x: active ? 0 : 3 }}
+                    whileTap={{ scale: 0.98 }}
+                    onClick={() => setActiveTab(item.id)}
+                    className={`relative w-full min-h-[44px] flex items-center gap-3 px-3.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                      active
+                        ? 'text-cyan-600 dark:text-cyan-300'
+                        : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="sidebar-active-indicator"
+                        transition={SPRING_SNAPPY}
+                        className="absolute inset-0 rounded-xl bg-cyan-500/12 border border-cyan-500/35 shadow-[0_6px_18px_-6px_rgba(6,182,212,0.45)]"
+                      />
+                    )}
+                    <Icon className="relative z-10 w-4 h-4 shrink-0" />
+                    <span className="relative z-10">{item.label}</span>
+                  </motion.button>
+                );
+              })}
+            </nav>
+          </div>
+
+          <div className="space-y-2.5 pt-4 border-t border-slate-200 dark:border-white/[0.10]">
+            {workspace && (
+              <div className="px-2 text-[11px] text-slate-500 dark:text-slate-400 flex items-center justify-between">
+                <span>Plan {workspace.plan.name}</span>
+                <span className="font-mono">
+                  {workspace.stations.length}/{workspace.plan.entitlements.maxStations} sites
+                </span>
+              </div>
+            )}
+            <PWAInstallButton />
+            <motion.button
+              type="button"
+              whileHover={{ scale: 1.015, y: -1 }}
+              whileTap={{ scale: 0.98 }}
+              onClick={() => setIsDark(!isDark)}
+              className="w-full min-h-[44px] flex items-center justify-between px-3.5 rounded-xl erp-surface-sub bg-slate-50 dark:bg-[#0B0F17] text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer"
+            >
+              <span>{isDark ? 'Mode sombre actif' : 'Mode clair actif'}</span>
+              {isDark ? <Moon className="w-4 h-4 text-cyan-400" /> : <Sun className="w-4 h-4 text-amber-500" />}
+            </motion.button>
+          </div>
+        </aside>
+
+        {/* Main Content Frame */}
+        <div className="flex-1 lg:pl-68 flex flex-col min-w-0 pb-20 lg:pb-8">
+          <header className="sticky top-0 z-30 h-14 sm:h-16 bg-slate-50/90 dark:bg-[#0B0F17]/90 backdrop-blur-md border-b border-slate-200 dark:border-white/[0.10] shadow-[0_8px_24px_-12px_rgba(2,6,23,0.18)] dark:shadow-[0_12px_32px_-12px_rgba(0,0,0,0.8)] px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="lg:hidden font-display text-base font-bold text-slate-900 dark:text-white whitespace-nowrap shrink-0">
+                IvoireWash
+              </span>
+              <span className="hidden lg:inline text-sm font-semibold text-slate-900 dark:text-white truncate">
+                {activeNav.label}
+              </span>
+              <span className="hidden sm:inline text-xs text-slate-500 dark:text-slate-400 truncate">
+                · {activeStation?.name ?? 'Station'} · Espèces FCFA
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {activeTab !== 'superadmin' && (
+                <motion.button
+                  type="button"
+                  whileHover={BUTTON_HOVER}
+                  whileTap={BUTTON_TAP}
+                  disabled={!isOnline || workspace?.tenant.status === 'SUSPENDED'}
+                  onClick={() => openNewTicket(undefined)}
+                  className="min-h-[40px] sm:min-h-[42px] px-3.5 sm:px-4 rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:opacity-45 text-slate-950 text-xs sm:text-sm font-semibold erp-cta-cyan inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4 shrink-0" />
+                  <span>Nouveau lavage</span>
+                </motion.button>
+              )}
+            </div>
+          </header>
+
+          <main className="flex-1 px-4 sm:px-6 lg:px-8 py-5 sm:py-6 max-w-[1440px] w-full mx-auto">
+            {workspace?.tenant.status === 'SUSPENDED' && activeTab !== 'superadmin' && (
+              <div className="mb-5 rounded-xl bg-rose-500/15 border border-rose-500/40 shadow-[0_12px_28px_-10px_rgba(244,63,94,0.35)] px-4 py-3 text-xs font-medium text-rose-500">
+                Compte entreprise suspendu par le SuperAdmin WashFlow : toutes les opérations sont bloquées jusqu’à réactivation.
+              </div>
+            )}
+
+            <AnimatePresence>
+              {errorMsg && (
+                <motion.div
+                  initial={{ opacity: 0, y: -10, scale: 0.98 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -10, scale: 0.98 }}
+                  className="mb-5 rounded-xl bg-rose-500/10 border border-rose-500/35 shadow-[0_12px_28px_-10px_rgba(244,63,94,0.3)] px-4 py-3 text-xs font-medium text-rose-500 flex items-center justify-between gap-3"
+                >
+                  <span>{errorMsg}</span>
+                  <button
+                    type="button"
+                    onClick={() => setErrorMsg('')}
+                    className="text-rose-400 hover:text-rose-200 cursor-pointer"
+                  >
+                    Fermer
+                  </button>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            <AnimatePresence mode="wait">
+              {activeTab === 'superadmin' ? (
+                <motion.div
+                  key="superadmin"
+                  variants={VIEW_VARIANTS}
+                  initial="initial"
+                  animate="animate"
+                  exit="exit"
+                >
+                  <SuperAdminView
+                    sessionCtx={sessionCtx}
+                    onInspectTenant={(tenantId, stationId) => {
+                      handleTenantSwitch(tenantId, stationId);
+                      handleRoleChange('TENANT_ADMIN');
+                      setActiveTab('dashboard');
+                    }}
+                    onPlansChanged={() => refreshData(sessionCtx, scope, period)}
+                  />
+                </motion.div>
+              ) : !workspace ? (
+                <motion.div
+                  key="loading"
+                  variants={VIEW_VARIANTS}
+                  initial="initial"
+                  animate="animate"
+                  exit="exit"
+                  className="grid grid-cols-2 lg:grid-cols-4 gap-4"
+                >
+                  {[1, 2, 3, 4].map((i) => (
+                    <div
+                      key={i}
+                      className="h-28 rounded-2xl bg-white dark:bg-[#131A26] erp-surface animate-pulse"
+                    />
+                  ))}
+                </motion.div>
+              ) : (
+                <motion.div
+                  key={`${activeTab}-${workspace.activeStationId}`}
+                  variants={VIEW_VARIANTS}
+                  initial="initial"
+                  animate="animate"
+                  exit="exit"
+                >
+                  {activeTab === 'dashboard' && (
+                    <DashboardView
+                      workspace={workspace}
+                      analytics={analytics}
+                      queuedTicketIds={offlineQueue.queuedTicketIds}
+                      period={period}
+                      onPeriodChange={setPeriod}
+                      scope={scope}
+                      onScopeChange={setScope}
+                      onSelectStation={(sid) =>
+                        setSessionCtx((prev) => ({ ...prev, stationId: sid }))
+                      }
+                      onOpenNewTicket={() => openNewTicket(undefined)}
+                      onOpenCheckout={(t) => setCheckoutTicket(t)}
+                      onNavigate={(tab) => setActiveTab(tab)}
+                    />
+                  )}
+                  {activeTab === 'bays' && (
+                    <BaysQueueView
+                      workspace={workspace}
+                      queuedTicketIds={offlineQueue.queuedTicketIds}
+                      onNewTicketInBay={(bayId) => openNewTicket(bayId)}
+                      onTransitionStatus={(id, payload) =>
+                        runMutation(() => updateOrderStatus(sessionCtx, id, payload))
+                      }
+                      onToggleBayMaintenance={(bayId, status) =>
+                        runMutation(() => updateBayStatus(sessionCtx, bayId, status))
+                      }
+                      onOpenCheckout={(t) => setCheckoutTicket(t)}
+                      onOpenReceipt={(doc) => setReceiptData(doc)}
+                    />
+                  )}
+                  {activeTab === 'cash' && (
+                    <CashRegisterView
+                      workspace={workspace}
+                      actorRole={sessionCtx.actorRole}
+                      queuedTicketIds={offlineQueue.queuedTicketIds}
+                      onOpenRegister={(floatAmt, key) =>
+                        runMutation(() => openCashRegister(sessionCtx, floatAmt, key))
+                      }
+                      onAddExpense={(payload, key) =>
+                        runMutation(() => addCashExpense(sessionCtx, payload, key))
+                      }
+                      onRefund={(payload, key) =>
+                        runMutation(() => recordCompensatingRefund(sessionCtx, payload, key))
+                      }
+                      onCloseRegister={(payload, key) =>
+                        runMutation(() => closeCashRegister(sessionCtx, payload, key))
+                      }
+                      onOpenCheckout={(t) => setCheckoutTicket(t)}
+                      onOpenReceipt={(doc) => setReceiptData(doc)}
+                    />
+                  )}
+                  {activeTab === 'washers' && (
+                    <WashersView
+                      workspace={workspace}
+                      analytics={analytics}
+                      onCreateWasher={(payload) =>
+                        runMutation(() => createWasher(sessionCtx, payload))
+                      }
+                      onUpdateStatus={(id, status) =>
+                        runMutation(() => updateWasherStatus(sessionCtx, id, status))
+                      }
+                      onRecordPayouts={(payload, key) =>
+                        runMutation(() => recordWasherPayouts(sessionCtx, payload, key))
+                      }
+                    />
+                  )}
+                  {activeTab === 'inventory' && (
+                    <InventoryView
+                      workspace={workspace}
+                      onRestock={(id, payload, key) =>
+                        runMutation(() => restockInventoryItem(sessionCtx, id, payload, key))
+                      }
+                    />
+                  )}
+                  {activeTab === 'clients' && <ClientsTariffsView workspace={workspace} />}
+                  {activeTab === 'settings' && (
+                    <SettingsView
+                      workspace={workspace}
+                      actorRole={sessionCtx.actorRole}
+                      isDark={isDark}
+                      onToggleDark={() => setIsDark(!isDark)}
+                      offlinePendingCount={offlineQueue.pendingCount}
+                      offlineConflictCount={offlineQueue.conflictCount}
+                      offlineSyncedCount={offlineQueue.syncedCount}
+                      offlineSyncing={offlineQueue.syncing}
+                      onSyncOfflineQueue={offlineQueue.syncNow}
+                      onClearSyncedOfflineQueue={offlineQueue.clearSynced}
+                      onSaveCompanyStation={(payload) =>
+                        runMutation(() => updateCompanyStationSettings(sessionCtx, payload))
+                      }
+                      onCreateBay={(payload) =>
+                        runMutation(() => createStationBay(sessionCtx, payload))
+                      }
+                      onUpdateBayConfig={(bayId, payload) =>
+                        runMutation(() => updateStationBayConfig(sessionCtx, bayId, payload))
+                      }
+                      onSaveTariffs={(payload) =>
+                        runMutation(() => updateTariffsSettings(sessionCtx, payload))
+                      }
+                      onResetDemo={async () => {
+                        await resetDemoData(sessionCtx);
+                        await refreshData(sessionCtx, scope, period);
+                      }}
+                    />
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </main>
+        </div>
+
+        {/* Mobile Bottom Tab Bar */}
+        <nav
+          aria-label="Navigation mobile"
+          className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#101622]/95 backdrop-blur-md border-t border-slate-200 dark:border-white/[0.10] shadow-[0_-12px_30px_-10px_rgba(2,6,23,0.4)] pb-safe"
+        >
+          <div className="grid grid-cols-4 h-16 items-center">
+            {NAV_ITEMS.slice(0, 3).map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
+                <motion.button
+                  key={item.id}
+                  type="button"
+                  whileTap={{ scale: 0.92 }}
+                  onClick={() => {
+                    setActiveTab(item.id);
+                    setShowMobileMenu(false);
+                  }}
+                  className={`relative min-h-[44px] flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                    active ? 'text-cyan-500' : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="mobile-tab-bar"
+                      transition={SPRING_SNAPPY}
+                      className="absolute top-0 w-8 h-0.5 rounded-full bg-cyan-400 shadow-[0_0_10px_rgba(34,211,238,0.8)]"
+                    />
+                  )}
+                  <Icon className="w-5 h-5" />
+                  <span>{item.shortLabel}</span>
+                </motion.button>
+              );
+            })}
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.92 }}
+              onClick={() => setShowMobileMenu(true)}
+              className={`min-h-[44px] flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                ['washers', 'inventory', 'clients', 'settings', 'superadmin'].includes(activeTab)
+                  ? 'text-cyan-500'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              <Menu className="w-5 h-5" />
+              <span>Plus</span>
+            </motion.button>
+          </div>
+        </nav>
+
+        {/* Mobile "Plus" Bottom Sheet Drawer */}
+        <AnimatePresence>
+          {showMobileMenu && (
+            <motion.div
+              variants={MODAL_BACKDROP}
+              initial="initial"
+              animate="animate"
+              exit="exit"
+              className="lg:hidden fixed inset-0 z-50 flex items-end bg-black/65 backdrop-blur-sm"
+            >
+              <motion.div
+                initial={{ y: '100%' }}
+                animate={{ y: 0, transition: SPRING_MODAL }}
+                exit={{ y: '100%', transition: { duration: 0.2 } }}
+                className="w-full max-h-[85vh] overflow-y-auto rounded-t-3xl bg-white dark:bg-[#131A26] erp-modal p-5 pb-8 space-y-4"
+              >
+                <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto" />
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-base text-slate-900 dark:text-white">
+                    Stations, Profils & Modules
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowMobileMenu(false)}
+                    aria-label="Fermer le menu"
+                    className="min-h-[44px] min-w-[44px] flex items-center justify-center text-slate-400"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+
+                <div className="space-y-2.5">
+                  <select
+                    value={workspace?.activeStationId ?? sessionCtx.stationId}
+                    onChange={(e) =>
+                      setSessionCtx((prev) => ({ ...prev, stationId: e.target.value }))
+                    }
+                    className="w-full min-h-[44px] rounded-xl bg-slate-50 dark:bg-[#0B0F17] erp-surface-sub px-3 text-sm text-slate-900 dark:text-white"
+                  >
+                    {(workspace?.stations ?? []).map((st) => (
+                      <option key={st.id} value={st.id}>
+                        {st.name} ({st.commune})
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={sessionCtx.actorRole}
+                    onChange={(e) => {
+                      handleRoleChange(e.target.value as UserRole);
+                      setShowMobileMenu(false);
+                    }}
+                    className="w-full min-h-[44px] rounded-xl bg-slate-50 dark:bg-[#0B0F17] erp-surface-sub px-3 text-sm text-slate-900 dark:text-white"
+                  >
+                    {ROLE_OPTIONS.map((r) => (
+                      <option key={r.role} value={r.role}>
+                        Profil : {r.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2">
+                  {visibleNavItems.slice(3).map((item) => {
+                    const Icon = item.icon;
+                    const active = activeTab === item.id;
+                    return (
+                      <motion.button
+                        key={item.id}
+                        type="button"
+                        whileTap={{ scale: 0.98 }}
+                        onClick={() => {
+                          setActiveTab(item.id);
+                          setShowMobileMenu(false);
+                        }}
+                        className={`min-h-[48px] flex items-center gap-3 px-4 rounded-xl text-sm font-medium ${
+                          active
+                            ? 'bg-cyan-500/15 border border-cyan-500/35 text-cyan-400'
+                            : 'bg-slate-50 dark:bg-[#0B0F17] erp-surface-sub text-slate-700 dark:text-slate-200'
+                        }`}
+                      >
+                        <Icon className="w-4 h-4" />
+                        <span>{item.label}</span>
+                      </motion.button>
+                    );
+                  })}
+                </div>
+
+                <div className="pt-2 space-y-2.5 border-t border-slate-200 dark:border-white/[0.08]">
+                  <PWAInstallButton />
+                  <button
+                    type="button"
+                    onClick={() => setIsDark(!isDark)}
+                    className="w-full min-h-[44px] flex items-center justify-between px-4 rounded-xl erp-surface-sub bg-slate-50 dark:bg-[#0B0F17] text-sm font-medium text-slate-700 dark:text-slate-200"
+                  >
+                    <span>{isDark ? 'Mode sombre actif' : 'Mode clair actif'}</span>
+                    {isDark ? <Moon className="w-4 h-4 text-cyan-400" /> : <Sun className="w-4 h-4 text-amber-500" />}
+                  </button>
+                </div>
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* New Station Modal */}
+        <AnimatePresence>
+          {showNewStationModal && (
+            <motion.div
+              variants={MODAL_BACKDROP}
+              initial="initial"
+              animate="animate"
+              exit="exit"
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4"
+            >
+              <motion.form
+                variants={MODAL_PANEL}
+                initial="initial"
+                animate="animate"
+                exit="exit"
+                onSubmit={handleCreateStation}
+                className="w-full max-w-md rounded-2xl bg-white dark:bg-[#131A26] erp-modal p-6 space-y-4"
+              >
+                <div className="flex items-center justify-between">
+                  <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+                    Ajouter une nouvelle station
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setShowNewStationModal(false)}
+                    className="text-slate-400 hover:text-white cursor-pointer"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Plafond actuel ({workspace?.plan.name}) : {workspace?.stations.length ?? 0} /{' '}
+                  {workspace?.plan.entitlements.maxStations ?? 1} station(s).
+                </p>
+                <input
+                  type="text"
+                  value={newStationName}
+                  onChange={(e) => setNewStationName(e.target.value)}
+                  placeholder="Nom (ex: Station Bingerville)"
+                  className="w-full min-h-[44px] rounded-xl bg-slate-50 dark:bg-[#0B0F17] erp-surface-sub px-3.5 text-sm text-slate-900 dark:text-white"
+                  required
+                />
+                <input
+                  type="text"
+                  value={newStationCommune}
+                  onChange={(e) => setNewStationCommune(e.target.value)}
+                  placeholder="Commune (ex: Bingerville)"
+                  className="w-full min-h-[44px] rounded-xl bg-slate-50 dark:bg-[#0B0F17] erp-surface-sub px-3.5 text-sm text-slate-900 dark:text-white"
+                  required
+                />
+                <div className="flex justify-end gap-2 pt-2">
+                  <motion.button
+                    whileTap={BUTTON_TAP}
+                    type="button"
+                    onClick={() => setShowNewStationModal(false)}
+                    className="min-h-[42px] px-4 rounded-xl erp-surface-sub text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer"
+                  >
+                    Annuler
+                  </motion.button>
+                  <motion.button
+                    whileHover={BUTTON_HOVER}
+                    whileTap={BUTTON_TAP}
+                    type="submit"
+                    disabled={!isOnline}
+                    className="min-h-[42px] px-5 rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:opacity-45 text-slate-950 text-xs font-semibold erp-cta-cyan cursor-pointer"
+                  >
+                    Créer la station
+                  </motion.button>
+                </div>
+              </motion.form>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Modals */}
+        <AnimatePresence>
+          {workspace && showNewTicket && (
+            <NewTicketModal
+              key="new-ticket-modal"
+              workspace={workspace}
+              defaultBayId={defaultBayId}
+              onClose={() => setShowNewTicket(false)}
+              onSubmit={(payload, key) =>
+                runMutation(() => createOrder(sessionCtx, payload, key))
+              }
+            />
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {workspace && checkoutTicket && (
+            <CashCheckoutModal
+              key={`checkout-${checkoutTicket.id}`}
+              ticket={checkoutTicket}
+              workspace={workspace}
+              stationName={activeStation?.name ?? 'Station'}
+              commune={activeStation?.commune ?? 'Abidjan'}
+              cashSessionOpen={Boolean(openSession)}
+              isQueuedOffline={offlineQueue.queuedTicketIds.has(checkoutTicket.id)}
+              onClose={() => setCheckoutTicket(null)}
+              onOpenReceiptPreview={(doc) => setReceiptData(doc)}
+              onConfirmCash={(id, amount, key) =>
+                runMutation(() => recordCashPayment(sessionCtx, { ticketId: id, cashReceivedFCFA: amount }, key))
+              }
+              onQueueOfflineCash={async (t, cashReceivedFCFA, key) => {
+                await enqueueOfflineCashPayment({
+                  ctx: sessionCtx,
+                  ticket: t,
+                  cashReceivedFCFA,
+                  idempotencyKey: key,
+                });
+              }}
+            />
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {receiptData && (
+            <ReceiptExportModal
+              key="receipt-export-modal"
+              receipt={receiptData}
+              onClose={() => setReceiptData(null)}
+            />
+          )}
+        </AnimatePresence>
+
+        <OfflineIndicator
+          items={offlineQueue.items}
+          pendingCount={offlineQueue.pendingCount}
+          conflictCount={offlineQueue.conflictCount}
+          syncedCount={offlineQueue.syncedCount}
+          syncing={offlineQueue.syncing}
+          onSyncNow={offlineQueue.syncNow}
+          onRetryItem={offlineQueue.retryItem}
+          onRemoveItem={offlineQueue.removeItem}
+          onClearSynced={offlineQueue.clearSynced}
+        />
+      </div>
+    </MotionConfig>
+  );
+}
