@@ -14,11 +14,11 @@ Le frontend (React/Vite/Tailwind) appelle exclusivement l'API Express via `src/l
 ## 2. Routes Express inventoriées (`server.ts`)
 
 ### Auth
-- `POST /api/v1/auth/login` — login email/password via Supabase
+- `POST /api/v1/auth/login` — login email/password
 - `POST /api/v1/auth/refresh` — refresh token
 - `POST /api/v1/auth/logout` — déconnexion
 - `GET /api/v1/auth/session` — session courante
-- `GET /api/v1/auth/config` — mode d'auth (demo/supabase)
+- `GET /api/v1/auth/config` — mode d'auth (demo)
 
 ### Workspace & analytics
 - `GET /api/v1/workspace` — snapshot complet (tenant, plan, stations, bays, packages, options, washers, tickets, caisse, inventaire, clients, SMS, planning, congés)
@@ -75,7 +75,7 @@ Le frontend (React/Vite/Tailwind) appelle exclusivement l'API Express via `src/l
 ### Divers
 - `GET /health`, `GET /ready`, `GET /api/v1/version`
 - `GET /api/v1/events` — SSE isolé par tenant
-- `POST /api/v1/reset-demo` — réinitialisation état démo (désactivé en mode supabase)
+- `POST /api/v1/reset-demo` — réinitialisation état démo (désactivé)
 
 ## 3. Backend Go actuel (`backend-go/`)
 
@@ -85,7 +85,7 @@ Le frontend (React/Vite/Tailwind) appelle exclusivement l'API Express via `src/l
 - `internal/domain/erp.go` — types métier, transitions d'état des tickets
 - `internal/domain/ledger.go` — grand livre immuable, soldes, validation remboursements, entitlements (maxStations)
 - `internal/domain/features.go` — numéros CI, formatage FCFA, rendu SMS, fenêtres de planning
-- `internal/repository/supabase_repo.go` — requêtes SQL (tickets, bays, packages, caisse, clients, stock)
+- `internal/repository/postgres_repo.go` — requêtes SQL (tickets, bays, packages, caisse, clients, stock)
 - `internal/service/carwash_service.go` — CreateTicket + CheckoutCash
 - `internal/handlers/features.go` — SMS (config/logs/send), planning (shifts/rotate/leaves/review), order status, washer role
 - `internal/handlers/http_handlers.go` — legacy routes `/api/tickets`, `/api/tickets/{id}/checkout-cash`
@@ -95,7 +95,7 @@ Le frontend (React/Vite/Tailwind) appelle exclusivement l'API Express via `src/l
 - `002_multi_tenant_and_ledger.sql` — subscription_plans, tenants, stations, subscriptions, subscription_payments, cash_ledger_entries (append-only + trigger), inventory_consumptions, idempotency_records, audit_logs, RLS
 - `003_sms_planning_and_auth.sql` — tenant_id/station_id sur tables métier, erp_memberships, sms_gateway_configs, sms_message_logs, weekly_shift_assignments, staff_leave_requests, claims SQL
 - `004_auth_rls_and_loyalty.sql` — multi-tenant loyalty, RLS sur tenants/stations/loyalty
-- `005_membership_claims.sql` — station_ids, trigger de sync claims Supabase Auth
+- `005_membership_claims.sql` — station_ids, trigger de sync claims
 
 **Manquant côté Go (à migrer depuis Express) :**
 - Workspace snapshot agrégé
@@ -122,7 +122,7 @@ Rôles actuels : SUPERADMIN, TENANT_ADMIN, STATION_MANAGER, CASHIER (à adapter 
 | Élément | État actuel | Cible |
 |---------|-------------|-------|
 | Backend unique | 2 backends (Express + Go partiel) | Go uniquement |
-| Auth | Demo + Supabase JWT partiel | Supabase Auth réel + JWT backend Go |
+| Auth | Demo + JWT partiel | JWT backend Go réel |
 | Espaces | Mélangé (même onglet) | /app (client) + /admin (SuperAdmin) séparés |
 | Rôles | SUPERADMIN/TENANT_ADMIN/STATION_MANAGER/CASHIER | OWNER/MANAGER (client) + SUPERADMIN (plateforme) |
 | RBAC | Rôles statiques en dur | RBAC dynamique en base (roles, permissions, overrides) |
@@ -136,8 +136,8 @@ Rôles actuels : SUPERADMIN, TENANT_ADMIN, STATION_MANAGER, CASHIER (à adapter 
 
 1. ~~**Supprimer `server.ts`** et toutes les dépendances Express~~ ✅ **FAIT** : `server.ts` et les dépendances Express ont été retirés ; backend unique en Go. `src/server/*` subsiste uniquement comme socle de tests unitaires (aucun import applicatif).
 2. **Conserver `backend-go`** comme unique backend. Enrichir avec toutes les routes Express migrées.
-3. **Base de données** : PostgreSQL (Supabase) via migrations versionnées. L'état en fichier `.data/` disparaît.
-4. **Auth** : Supabase Auth + JWT vérifié par le backend Go. Rôles/tenant/station dans `app_metadata` du JWT.
+3. **Base de données** : PostgreSQL via migrations versionnées. L'état en fichier `.data/` disparaît.
+4. **Auth** : JWT vérifié par le backend Go. Rôles/tenant/station dans le JWT.
 5. **Séparation** : `/app` pour clients (OWNER/MANAGER), `/admin` pour SuperAdmin. Backend vérifie les permissions sur chaque requête.
 6. **Plans** : STARTER (1 station, 1 OWNER, 1 MANAGER, 5 laveurs) et PRO (3 stations, 1 OWNER, 5 MANAGER, 20 laveurs).
 7. **Paiements** : espèces uniquement pour les clients ; abonnements validés manuellement par le SuperAdmin.

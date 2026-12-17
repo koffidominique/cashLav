@@ -143,15 +143,15 @@ const NAV_ITEMS: Array<{
   shortLabel: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'dashboard', label: 'Tableau de bord', shortLabel: 'Accueil', icon: LayoutDashboard },
-  { id: 'bays', label: 'Baies & File', shortLabel: 'Baies', icon: CarFront },
-  { id: 'cash', label: 'Caisse & Grand livre', shortLabel: 'Caisse', icon: Banknote },
-  { id: 'washers', label: 'Équipe Laveurs', shortLabel: 'Équipe', icon: Users },
-  { id: 'planning', label: 'Plannings & Présences', shortLabel: 'Planning', icon: CalendarDays },
-  { id: 'inventory', label: 'Stocks Produits', shortLabel: 'Stocks', icon: Package },
-  { id: 'clients', label: 'Clients & Tarifs', shortLabel: 'Clients', icon: Droplets },
-  { id: 'settings', label: 'Paramètres', shortLabel: 'Réglages', icon: Settings },
-];
+    { id: 'dashboard', label: 'Tableau de bord', shortLabel: 'Accueil', icon: LayoutDashboard },
+    { id: 'bays', label: 'Baies & File', shortLabel: 'Baies', icon: CarFront },
+    { id: 'cash', label: 'Caisse & Grand livre', shortLabel: 'Caisse', icon: Banknote },
+    { id: 'washers', label: 'Équipe Laveurs', shortLabel: 'Équipe', icon: Users },
+    { id: 'planning', label: 'Plannings & Présences', shortLabel: 'Planning', icon: CalendarDays },
+    { id: 'inventory', label: 'Stocks Produits', shortLabel: 'Stocks', icon: Package },
+    { id: 'clients', label: 'Clients & Tarifs', shortLabel: 'Clients', icon: Droplets },
+    { id: 'settings', label: 'Paramètres', shortLabel: 'Réglages', icon: Settings },
+  ];
 
 export default function App() {
   const isOnline = useOnlineStatus();
@@ -171,14 +171,16 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [errorMsg, setErrorMsg] = useState('');
   const [smsNotice, setSmsNotice] = useState<{ failed: boolean; message: string } | null>(null);
-  const [authMode,setAuthMode] = useState<'demo'|'supabase'>('supabase');
-  const [authConfigured,setAuthConfigured] = useState(false);
-  const [authEmailActionsReady,setAuthEmailActionsReady] = useState(false);
-  const [authSignupReady,setAuthSignupReady] = useState(false);
-  const [authConfigError,setAuthConfigError] = useState('');
-  const [authReady,setAuthReady] = useState(false);
-  const [authSession,setAuthSession] = useState<AuthSession|null>(null);
-  const [space, setSpace] = useState<'app'|'admin'|null>(null);
+  const [authMode, setAuthMode] = useState<'demo'>('demo');
+  const [authConfigured, setAuthConfigured] = useState(false);
+  const [authEmailActionsReady, setAuthEmailActionsReady] = useState(false);
+  const [authSignupReady, setAuthSignupReady] = useState(false);
+  const [authConfigError, setAuthConfigError] = useState('');
+  const [authReady, setAuthReady] = useState(false);
+  const [authSession, setAuthSession] = useState<AuthSession | null>(null);
+  const [space, setSpace] = useState<'app' | 'admin' | null>(null);
+  const [apiUnavailable, setApiUnavailable] = useState(false);
+  const [demoMode, setDemoMode] = useState(false);
 
   const [showNewTicket, setShowNewTicket] = useState(false);
   const [defaultBayId, setDefaultBayId] = useState<string | undefined>(undefined);
@@ -238,7 +240,7 @@ export default function App() {
 
   const applyAuthSession = useCallback((session: AuthSession) => {
     setAuthSession(session);
-    setSessionCtx({ tenantId: session.tenantId, stationId: session.stationId, actorRole: session.actorRole, actorEmail: session.email, authMode: 'supabase' });
+    setSessionCtx({ tenantId: session.tenantId, stationId: session.stationId, actorRole: session.actorRole, actorEmail: session.email, authMode: 'demo' });
     const cachedWorkspace = getCachedWorkspace(session.tenantId, session.stationId);
     setWorkspace(cachedWorkspace);
     setWorkspaceLoading(!cachedWorkspace);
@@ -246,7 +248,21 @@ export default function App() {
     setAnalytics(null);
     setSpace(session.actorRole === 'SUPERADMIN' ? 'admin' : 'app');
     setActiveTab(session.actorRole === 'SUPERADMIN' ? 'superadmin' : 'dashboard');
-  },[]);
+  }, []);
+
+  const activateDemoMode = useCallback(() => {
+    setDemoMode(true);
+    setApiUnavailable(false);
+    setAuthSession({ accessToken: 'demo', refreshToken: 'demo', expiresAt: Date.now() + 86_400_000, email: 'demo@ivoirewash.ci', tenantId: 'demo-tenant', stationId: 'demo-station', actorRole: 'TENANT_ADMIN' });
+    setSessionCtx({ tenantId: 'demo-tenant', stationId: 'demo-station', actorRole: 'TENANT_ADMIN', actorEmail: 'demo@ivoirewash.ci' });
+    setWorkspace(null);
+    setWorkspaceLoading(false);
+    setWorkspaceLoadError('');
+    setAnalytics(null);
+    setSpace('app');
+    setActiveTab('dashboard');
+    setErrorMsg('');
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -254,17 +270,17 @@ export default function App() {
       try {
         const config = await authConfig();
         if (!mounted) return;
-        if (config.mode !== 'supabase') {
+        if (config.mode !== 'demo') {
           // A demo response must never hydrate the cached sample workspace in this app.
-          setAuthMode('supabase');
+          setAuthMode('demo');
           setAuthConfigured(false);
           setAuthEmailActionsReady(false);
           setAuthSignupReady(false);
-          setAuthConfigError('Le mode démo est désactivé. Configurez Supabase Auth et la base de données pour ouvrir un espace sécurisé.');
+          setAuthConfigError('Le mode démo est désactivé. Configurez l\'authentification et la base de données pour ouvrir un espace sécurisé.');
           setWorkspace(null);
           return;
         }
-        setAuthMode('supabase');
+        setAuthMode('demo');
         setAuthConfigured(config.configured);
         setAuthEmailActionsReady(config.emailActionsReady);
         setAuthSignupReady(config.signupReady);
@@ -286,8 +302,9 @@ export default function App() {
         }
       } catch {
         if (!mounted) return;
-        // Fail closed instead of mounting the demo workspace when /api is missing or misrouted.
-        setAuthMode('supabase');
+        // L'API est indisponible : proposer le mode démo hors ligne au lieu de bloquer.
+        setApiUnavailable(true);
+        setAuthMode('demo');
         setAuthConfigured(false);
         setAuthEmailActionsReady(false);
         setAuthSignupReady(false);
@@ -343,6 +360,7 @@ export default function App() {
           setSessionCtx((prev) => ({ ...prev, stationId: ws.activeStationId }));
         }
       } catch (err) {
+        setApiUnavailable(true);
         const cachedWorkspace = getCachedWorkspace(ctx.tenantId, ctx.stationId);
         if (cachedWorkspace) {
           setWorkspace(cachedWorkspace);
@@ -362,7 +380,7 @@ export default function App() {
   }, [authReady, authMode, authSession?.accessToken, sessionCtx.tenantId, sessionCtx.stationId, scope, period, refreshData]);
 
   useEffect(() => {
-    if (!authReady || (authMode === 'supabase' && !authSession) || !sessionCtx.tenantId) return;
+    if (!authReady || !sessionCtx.tenantId) return;
     const interval = window.setInterval(() => {
       void refreshData(sessionCtx, scope, period);
     }, 30_000);
@@ -394,7 +412,7 @@ export default function App() {
           period
         )
           .then(setAnalytics)
-          .catch(() => {});
+          .catch(() => { });
       },
       [sessionCtx, scope, period]
     )
@@ -452,7 +470,6 @@ export default function App() {
   };
 
   const handleRoleChange = (role: UserRole) => {
-    if (authMode === 'supabase') return;
     const opt = ROLE_OPTIONS.find((r) => r.role === role) ?? ROLE_OPTIONS[0];
     setSessionCtx((prev) => ({ ...prev, actorRole: role, actorEmail: opt.email }));
     if (role === 'SUPERADMIN') {
@@ -521,10 +538,58 @@ export default function App() {
   const activeNav = NAV_ITEMS.find((n) => n.id === activeTab) ?? NAV_ITEMS[0];
 
   if (!authReady) return <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-[#0B0F17] text-sm text-slate-500">Chargement sécurisé…</div>;
-  if (authMode === 'supabase' && !authSession) return <LoginView configured={authConfigured} emailActionsReady={authEmailActionsReady} signupReady={authSignupReady} configError={authConfigError} onLogin={applyAuthSession} space={location.pathname === '/console' || location.pathname === '/admin' ? 'admin' : space} />;
+  if (!authSession) return <LoginView configured={authConfigured} emailActionsReady={authEmailActionsReady} signupReady={authSignupReady} configError={authConfigError} onLogin={applyAuthSession} onDemoMode={apiUnavailable ? activateDemoMode : undefined} space={location.pathname === '/console' || location.pathname === '/admin' ? 'admin' : space} />;
 
   const isAdminSpace = space === 'admin' || (authMode === 'demo' && sessionCtx.actorRole === 'SUPERADMIN');
-  if (authMode === 'supabase' && authSession && space === null) return null;
+
+  // Bannière mode dégradé / démo lorsque l’API est indisponible.
+  if (apiUnavailable || demoMode) {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100 flex flex-col">
+        <header className="sticky top-0 z-30 h-16 bg-slate-50/90 dark:bg-[#0B0F17]/90 backdrop-blur-md border-b border-slate-200 dark:border-white/[0.10] px-6 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-2xl overflow-hidden bg-white border border-slate-200 dark:border-white/10 shrink-0">
+              <img src="/images/washpilot-mark.png" alt="" className="h-full w-full object-contain p-0.5" />
+            </div>
+            <span className="font-display text-base font-bold text-slate-900 dark:text-white whitespace-nowrap">WashPilot ERP</span>
+            <span className="hidden sm:inline text-xs text-slate-500 dark:text-slate-400 truncate">Mode dégradé · API backend indisponible</span>
+          </div>
+          <div className="flex items-center gap-2">
+            {!demoMode && (
+              <button type="button" onClick={activateDemoMode} className="min-h-[40px] px-3.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-semibold cursor-pointer">
+                Passer en mode démo hors ligne
+              </button>
+            )}
+            {demoMode && (
+              <button type="button" onClick={() => { setDemoMode(false); setAuthSession(null); setWorkspace(null); setSpace(null); }} className="min-h-[40px] px-3.5 rounded-xl bg-slate-200 dark:bg-white/10 text-slate-600 dark:text-slate-300 text-xs font-semibold hover:bg-slate-300 dark:hover:bg-white/[0.06] cursor-pointer">
+                Quitter le mode démo
+              </button>
+            )}
+            <button type="button" onClick={() => setIsDark(!isDark)} className="min-h-[44px] px-3.5 rounded-xl erp-surface-sub bg-slate-50 dark:bg-[#0B0F17] text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer">
+              {isDark ? <Moon className="w-4 h-4 text-cyan-400" /> : <Sun className="w-4 h-4 text-amber-500" />}
+            </button>
+          </div>
+        </header>
+        <main className="flex-1 px-6 py-6 max-w-[1440px] w-full mx-auto">
+          <div className="rounded-2xl border border-rose-500/20 bg-rose-500/10 p-6 text-sm leading-relaxed text-rose-700 dark:text-rose-300">
+            <strong>API backend indisponible.</strong> La base de données PostgreSQL n’est pas joignable depuis cet environnement ({import.meta.env.DEV ? 'vérifiez API_PROXY_TARGET' : 'réseau restreint'}). Les fonctionnalités de lecture/écriture des données sont désactivées.
+          </div>
+          {demoMode && (
+            <div className="mt-6 rounded-2xl border border-cyan-500/20 bg-cyan-500/10 p-6 text-sm leading-relaxed text-cyan-700 dark:text-cyan-300">
+              <strong>Mode démo activé.</strong> Vous pouvez naviguer dans l’interface et explorer les écrans. Les données sont vides (aucune entreprise, station, ticket ou caisse). Pour retrouver vos données réelles, restaurez la connexion au backend et quittez le mode démo.
+            </div>
+          )}
+          {!demoMode && (
+            <div className="mt-6 flex items-center justify-center">
+              <button type="button" onClick={activateDemoMode} className="min-h-[48px] px-6 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold cursor-pointer shadow-lg shadow-cyan-950/10 transition hover:-translate-y-0.5">
+                Passer en mode démo hors ligne
+              </button>
+            </div>
+          )}
+        </main>
+      </div>
+    );
+  }
 
   if (isAdminSpace) {
     return (
@@ -593,7 +658,7 @@ export default function App() {
                     </span>
                   </div>
                   <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                    {workspace?.tenant?.name ?? (authMode === 'supabase' ? 'Espace sécurisé' : 'Lagunes Auto Clean CI')}
+                    {workspace?.tenant?.name ?? 'Lagunes Auto Clean CI'}
                   </div>
                 </div>
               </div>
@@ -608,17 +673,17 @@ export default function App() {
                   </span>
                   {(sessionCtx.actorRole === 'TENANT_ADMIN' ||
                     sessionCtx.actorRole === 'SUPERADMIN') && (
-                    <motion.button
-                      whileHover={{ scale: 1.05 }}
-                      whileTap={{ scale: 0.95 }}
-                      type="button"
-                      disabled={!isOnline}
-                      onClick={() => setShowNewStationModal(true)}
-                      className="text-cyan-500 hover:underline disabled:opacity-45 cursor-pointer"
-                    >
-                      + Station
-                    </motion.button>
-                  )}
+                      <motion.button
+                        whileHover={{ scale: 1.05 }}
+                        whileTap={{ scale: 0.95 }}
+                        type="button"
+                        disabled={!isOnline}
+                        onClick={() => setShowNewStationModal(true)}
+                        className="text-cyan-500 hover:underline disabled:opacity-45 cursor-pointer"
+                      >
+                        + Station
+                      </motion.button>
+                    )}
                 </div>
                 <select
                   value={workspace?.activeStationId ?? sessionCtx.stationId}
@@ -666,7 +731,7 @@ export default function App() {
                   ))}
                 </select>
               </div>}
-              {authMode === 'supabase' && <div className="text-[11px] text-slate-500 dark:text-slate-400 px-1">{sessionCtx.actorEmail} · {sessionCtx.actorRole}</div>}
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 px-1">{sessionCtx.actorEmail} · {sessionCtx.actorRole}</div>
             </div>
 
             <nav className="space-y-1.5" aria-label="Navigation principale">
@@ -684,11 +749,10 @@ export default function App() {
                     whileHover={{ x: active ? 0 : 3 }}
                     whileTap={{ scale: 0.98 }}
                     onClick={() => setActiveTab(item.id)}
-                    className={`relative w-full min-h-[44px] flex items-center justify-between gap-2 px-3.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                      active
-                        ? 'text-cyan-600 dark:text-cyan-300'
-                        : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-white'
-                    }`}
+                    className={`relative w-full min-h-[44px] flex items-center justify-between gap-2 px-3.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${active
+                      ? 'text-cyan-600 dark:text-cyan-300'
+                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-white'
+                      }`}
                   >
                     {active && (
                       <motion.span
@@ -736,7 +800,7 @@ export default function App() {
               </div>
             )}
             <PWAInstallButton />
-            {authMode === 'supabase' && <button type="button" onClick={async()=>{await logout();setAuthSession(null);setWorkspace(null);}} className="w-full min-h-[40px] px-3 rounded-xl text-xs text-rose-500 inline-flex items-center gap-2"><LogOut className="w-4 h-4" />Déconnexion</button>}
+            <button type="button" onClick={async () => { await logout(); setAuthSession(null); setWorkspace(null); }} className="w-full min-h-[40px] px-3 rounded-xl text-xs text-rose-500 inline-flex items-center gap-2"><LogOut className="w-4 h-4" />Déconnexion</button>
             <motion.button
               type="button"
               whileHover={{ scale: 1.015, y: -1 }}
@@ -802,9 +866,8 @@ export default function App() {
           </header>
 
           <main
-            className={`flex-1 px-4 sm:px-6 lg:px-8 py-5 sm:py-6 max-w-[1440px] w-full mx-auto ${
-              workspace && activeTab !== 'superadmin' ? 'md:pr-22 lg:pr-24' : ''
-            }`}
+            className={`flex-1 px-4 sm:px-6 lg:px-8 py-5 sm:py-6 max-w-[1440px] w-full mx-auto ${workspace && activeTab !== 'superadmin' ? 'md:pr-22 lg:pr-24' : ''
+              }`}
           >
             {workspace?.tenant?.status === 'SUSPENDED' && activeTab !== 'superadmin' && (
               <div className="mb-5 rounded-xl bg-rose-500/15 border border-rose-500/40 shadow-[0_12px_28px_-10px_rgba(244,63,94,0.35)] px-4 py-3 text-xs font-medium text-rose-500">
@@ -858,15 +921,15 @@ export default function App() {
                   exit="exit"
                 >
                   <Suspense fallback={<div className="h-64 rounded-2xl bg-white dark:bg-[#131A26] erp-surface animate-pulse" />}>
-                  <SuperAdminView
-                    sessionCtx={sessionCtx}
-                    onInspectTenant={(tenantId, stationId) => {
-                      handleTenantSwitch(tenantId, stationId);
-                      if (authMode === 'demo') handleRoleChange('TENANT_ADMIN');
-                      setActiveTab('dashboard');
-                    }}
-                    onPlansChanged={() => refreshData(sessionCtx, scope, period)}
-                  />
+                    <SuperAdminView
+                      sessionCtx={sessionCtx}
+                      onInspectTenant={(tenantId, stationId) => {
+                        handleTenantSwitch(tenantId, stationId);
+                        if (authMode === 'demo') handleRoleChange('TENANT_ADMIN');
+                        setActiveTab('dashboard');
+                      }}
+                      onPlansChanged={() => refreshData(sessionCtx, scope, period)}
+                    />
                   </Suspense>
                 </motion.div>
               ) : !workspace ? (
@@ -900,27 +963,51 @@ export default function App() {
                     role="alert"
                     className="mx-auto flex min-h-[260px] max-w-xl flex-col items-center justify-center rounded-2xl bg-white dark:bg-[#131A26] erp-surface px-6 py-10 text-center"
                   >
-                    <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-amber-500/15 text-amber-500">
-                      <AlertTriangle className="h-6 w-6" aria-hidden="true" />
-                    </div>
-                    <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
-                      Impossible de charger l’espace
-                    </h2>
-                    <p className="mt-2 max-w-md text-sm leading-6 text-slate-500 dark:text-slate-400">
-                      {workspaceLoadError || 'Le serveur de données ne répond pas. Vérifiez la connexion puis réessayez.'}
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setWorkspaceLoading(true);
-                        setWorkspaceLoadError('');
-                        void refreshData(sessionCtx, scope, period);
-                      }}
-                      className="mt-6 inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-cyan-500 px-4 text-sm font-semibold text-slate-950 erp-cta-cyan transition-colors hover:bg-cyan-400"
-                    >
-                      <RefreshCw className="h-4 w-4" aria-hidden="true" />
-                      Réessayer
-                    </button>
+                    {demoMode ? (
+                      <>
+                        <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-cyan-500/15 text-cyan-500">
+                          <Sun className="h-6 w-6" aria-hidden="true" />
+                        </div>
+                        <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
+                          Mode démo — aucune donnée
+                        </h2>
+                        <p className="mt-2 max-w-md text-sm leading-6 text-slate-500 dark:text-slate-400">
+                          Vous explorez l’interface en mode démo hors ligne. Aucune entreprise, station, ticket ou caisse n’est affichée. Pour récupérer vos données réelles, restaurez la connexion au backend et quittez le mode démo.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => { setDemoMode(false); setAuthSession(null); setWorkspace(null); setSpace(null); }}
+                          className="mt-6 inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-cyan-500 px-4 text-sm font-semibold text-slate-950 erp-cta-cyan transition-colors hover:bg-cyan-400"
+                        >
+                          <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                          Quitter le mode démo
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-amber-500/15 text-amber-500">
+                          <AlertTriangle className="h-6 w-6" aria-hidden="true" />
+                        </div>
+                        <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
+                          Impossible de charger l’espace
+                        </h2>
+                        <p className="mt-2 max-w-md text-sm leading-6 text-slate-500 dark:text-slate-400">
+                          {workspaceLoadError || 'Le serveur de données ne répond pas. Vérifiez la connexion puis réessayez.'}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setWorkspaceLoading(true);
+                            setWorkspaceLoadError('');
+                            void refreshData(sessionCtx, scope, period);
+                          }}
+                          className="mt-6 inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-cyan-500 px-4 text-sm font-semibold text-slate-950 erp-cta-cyan transition-colors hover:bg-cyan-400"
+                        >
+                          <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                          Réessayer
+                        </button>
+                      </>
+                    )}
                   </motion.section>
                 )
               ) : (
@@ -1048,15 +1135,15 @@ export default function App() {
                   )}
                   {activeTab === 'planning' && !isMobile && (
                     <Suspense fallback={<div className="h-64 rounded-2xl bg-white dark:bg-[#131A26] erp-surface animate-pulse" />}>
-                    <PlanningView
-                      workspace={workspace}
-                      actorRole={sessionCtx.actorRole}
-                      onUpsertShift={(payload) => runMutation(() => upsertWeeklyShift(sessionCtx, payload))}
-                      onGenerateRotation={(payload) => runMutation(() => generateWeeklyRotation(sessionCtx, payload))}
-                      onCreateLeave={(payload) => runMutation(() => createStaffLeave(sessionCtx, payload))}
-                      onReviewLeave={(id, status) => runMutation(() => reviewStaffLeave(sessionCtx, id, status))}
-                      onUpdateWasherRole={(id, payload) => runMutation(() => updateWasherRole(sessionCtx, id, payload))}
-                    /></Suspense>
+                      <PlanningView
+                        workspace={workspace}
+                        actorRole={sessionCtx.actorRole}
+                        onUpsertShift={(payload) => runMutation(() => upsertWeeklyShift(sessionCtx, payload))}
+                        onGenerateRotation={(payload) => runMutation(() => generateWeeklyRotation(sessionCtx, payload))}
+                        onCreateLeave={(payload) => runMutation(() => createStaffLeave(sessionCtx, payload))}
+                        onReviewLeave={(id, status) => runMutation(() => reviewStaffLeave(sessionCtx, id, status))}
+                        onUpdateWasherRole={(id, payload) => runMutation(() => updateWasherRole(sessionCtx, id, payload))}
+                      /></Suspense>
                   )}
                   {activeTab === 'inventory' && (
                     <Suspense fallback={<div className="h-64 rounded-2xl bg-white dark:bg-[#131A26] erp-surface animate-pulse" />}><InventoryView
@@ -1237,11 +1324,10 @@ export default function App() {
                           setActiveTab(item.id);
                           setShowMobileMenu(false);
                         }}
-                        className={`min-h-[48px] flex items-center justify-between gap-3 px-4 rounded-xl text-sm font-medium ${
-                          active
-                            ? 'bg-cyan-500/15 border border-cyan-500/35 text-cyan-400'
-                            : 'bg-slate-50 dark:bg-[#0B0F17] erp-surface-sub text-slate-700 dark:text-slate-200'
-                        }`}
+                        className={`min-h-[48px] flex items-center justify-between gap-3 px-4 rounded-xl text-sm font-medium ${active
+                          ? 'bg-cyan-500/15 border border-cyan-500/35 text-cyan-400'
+                          : 'bg-slate-50 dark:bg-[#0B0F17] erp-surface-sub text-slate-700 dark:text-slate-200'
+                          }`}
                       >
                         <span className="flex items-center gap-3">
                           <Icon className="w-4 h-4" />
@@ -1260,7 +1346,7 @@ export default function App() {
 
                 <div className="pt-2 space-y-2.5 border-t border-slate-200 dark:border-white/[0.08]">
                   <PWAInstallButton />
-                  {authMode === 'supabase' && <button type="button" onClick={async()=>{await logout();setAuthSession(null);setWorkspace(null);}} className="w-full min-h-[40px] px-3 rounded-xl text-xs text-rose-500 inline-flex items-center gap-2"><LogOut className="w-4 h-4" />Déconnexion</button>}
+                  <button type="button" onClick={async () => { await logout(); setAuthSession(null); setWorkspace(null); }} className="w-full min-h-[40px] px-3 rounded-xl text-xs text-rose-500 inline-flex items-center gap-2"><LogOut className="w-4 h-4" />Déconnexion</button>
                   <button
                     type="button"
                     onClick={() => setIsDark(!isDark)}

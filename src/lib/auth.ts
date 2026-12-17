@@ -11,7 +11,7 @@ export interface AuthSession {
 }
 
 export interface AuthConfig {
-  mode: 'demo' | 'supabase';
+  mode: 'demo';
   configured: boolean;
   emailActionsReady: boolean;
   signupReady: boolean;
@@ -36,6 +36,8 @@ export interface OnboardingDetails {
   stationAddress?: string;
   stationPhone?: string;
   fullName?: string;
+  pinCode?: string;
+  pinCodeConfirm?: string;
 }
 
 const KEY = 'ivoirewash_auth_session';
@@ -143,7 +145,7 @@ export async function authConfig(): Promise<AuthConfig> {
   const response = await fetch('/api/v1/auth/config', { cache: 'no-store' });
   const data = await responseJSON(response);
   if (!response.ok) throw responseError(data, 'Configuration authentification indisponible');
-  if (data.mode !== 'demo' && data.mode !== 'supabase') {
+  if (data.mode !== 'demo') {
     throw new Error('Réponse invalide de l’API Auth. Vérifiez la route /api et le backend Go.');
   }
   return {
@@ -168,6 +170,7 @@ export async function login(email: string, password: string): Promise<AuthSessio
 }
 
 export async function signUp(email: string, password: string, fullName: string): Promise<SignupResult> {
+  if (password.length < 5) throw new Error('Le mot de passe doit contenir au moins 5 caractères.');
   const response = await fetch('/api/v1/auth/signup', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -198,6 +201,7 @@ export async function requestPasswordReset(email: string): Promise<string> {
 }
 
 export async function updatePassword(accessToken: string, password: string): Promise<void> {
+  if (password.length < 5) throw new Error('Le mot de passe doit contenir au moins 5 caractères.');
   const response = await fetch('/api/v1/auth/password', {
     method: 'POST',
     headers: {
@@ -214,6 +218,11 @@ export async function completeOnboarding(
   tokens: PendingAuthTokens,
   details: OnboardingDetails
 ): Promise<AuthSession> {
+  // Validate PIN code if provided
+  if (details.pinCode && (!details.pinCodeConfirm || details.pinCode !== details.pinCodeConfirm)) {
+    throw new Error('Les codes PIN ne correspondent pas.');
+  }
+  
   const response = await fetch('/api/v1/auth/onboarding', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

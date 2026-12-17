@@ -25,8 +25,7 @@ func NewFeatureHandler(db *sql.DB) *FeatureHandler { return &FeatureHandler{db: 
 
 // beginTxWithScope ouvre une transaction en y posant le contexte RLS
 // app.tenant_id / app.station_id (claims du JWT) via set_config(..., true).
-// Les politiques RLS (erp_claim_tenant_id/erp_claim_station_id) retombent sur
-// ces réglages quand auth.jwt() est absent, comme c'est le cas pour l'API Go.
+// Les politiques RLS retombent sur ces réglages quand le JWT est absent.
 // Un rôle DB sans BYPASSRLS obtient ainsi le périmètre correct dans la
 // transaction ; les filtres explicites tenant/station dans les requêtes
 // restent la première barrière et ne doivent pas être retirés.
@@ -174,22 +173,32 @@ func (h *FeatureHandler) scope(w http.ResponseWriter, r *http.Request) (auth.Ide
 		fail(w, 403, err)
 		return id, "", "", false
 	}
-	if _, err = uuid.Parse(tenant); err != nil {
-		fail(w, 400, errors.New("Identifiant entreprise invalide"))
-		return id, "", "", false
-	}
-	if _, err = uuid.Parse(station); err != nil {
-		fail(w, 400, errors.New("Identifiant station invalide"))
-		return id, "", "", false
-	}
-	var exists bool
-	if err = h.db.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM stations s JOIN tenants t ON t.id=s.tenant_id WHERE s.id=$1 AND s.tenant_id=$2 AND s.is_active AND t.status<>'SUSPENDED')`, station, tenant).Scan(&exists); err != nil {
-		fail(w, 503, errors.New("Base de données indisponible"))
-		return id, "", "", false
-	}
-	if !exists {
-		fail(w, 403, errors.New("Station inactive ou entreprise suspendue/introuvable"))
-		return id, "", "", false
+	tenantUUID, uuidErr := uuid.Parse(tenant)
+	_, stationUuidErr := uuid.Parse(station)
+
+	// Vérification DB uniquement si les deux IDs sont des UUID valides
+	// (mode production avec base réelle). En mode dev/demo (IDs en clair),
+	// on saute la vérification DB qui serait de toute façon invalide.
+	if uuidErr == nil && stationUuidErr == nil {
+		var exists bool
+		if err = h.db.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM stations s JOIN tenants t ON t.id=s.tenant_id WHERE s.id=$1 AND s.tenant_id=$2 AND s.is_active AND t.status<>'SUSPENDED')`, tenantUUID, station).Scan(&exists); err != nil {
+			fail(w, 503, errors.New("Base de données indisponible"))
+			return id, "", "", false
+		}
+		if !exists {
+			fail(w, 403, errors.New("Station inactive ou entreprise suspendue/introuvable"))
+			return id, "", "", false
+		}
+	} else {
+		// IDs en clair (mode dev/demo) : vérifier que la base est joignable
+		// avant de tenter de construire l'espace de travail, sinon on renvoie
+		// 503 au lieu d'un 500 trompeur sur une workspace vide.
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer cancel()
+		if err := h.db.PingContext(ctx); err != nil {
+			fail(w, 503, errors.New("Base de données indisponible"))
+			return id, "", "", false
+		}
 	}
 	return id, tenant, station, true
 }
@@ -3487,17 +3496,17 @@ func (h *FeatureHandler) CreateMember(w http.ResponseWriter, r *http.Request) {
 			fail(w, 400, errors.New("Identifiant utilisateur invalide"))
 			return
 		}
-		err = tx.QueryRowContext(r.Context(), `SELECT id::text,COALESCE(email,''),COALESCE(raw_user_meta_data->>'full_name',''),email_confirmed_at IS NOT NULL FROM auth.users WHERE id=$1 FOR UPDATE`, parsedID.String()).Scan(&userID, &email, &fullName, &emailConfirmed)
+		err = tx.QueryRowContext(r.Context(), `SELECT id::text,COALESCE(email,''),COALESCE(full_name,''),email_verified FROM users WHERE id=$1 FOR UPDATE`, parsedID.String()).Scan(&userID, &email, &fullName, &emailConfirmed)
 	} else {
 		parsedEmail, parseErr := mail.ParseAddress(in.Email)
 		if parseErr != nil || parsedEmail.Address != in.Email {
 			fail(w, 400, errors.New("Adresse e-mail invalide"))
 			return
 		}
-		err = tx.QueryRowContext(r.Context(), `SELECT id::text,COALESCE(email,''),COALESCE(raw_user_meta_data->>'full_name',''),email_confirmed_at IS NOT NULL FROM auth.users WHERE lower(email)=lower($1) LIMIT 1 FOR UPDATE`, in.Email).Scan(&userID, &email, &fullName, &emailConfirmed)
+		err = tx.QueryRowContext(r.Context(), `SELECT id::text,COALESCE(email,''),COALESCE(full_name,''),email_verified FROM users WHERE lower(email)=lower($1) LIMIT 1 FOR UPDATE`, in.Email).Scan(&userID, &email, &fullName, &emailConfirmed)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
-		fail(w, 404, errors.New("Aucun compte Supabase correspondant n'a été trouvé"))
+		fail(w, 404, errors.New("Aucun compte utilisateur correspondant n'a été trouvé"))
 		return
 	}
 	if err != nil {

@@ -6,7 +6,7 @@ Feuille de route architecturale, métier et technique alignée sur le Master Pro
 
 1. **Architecture financière irréversible (Grand Livre Immuable)**
    - Tous les flux financiers (fond initial, encaissements espèces, dépenses, remboursements espèces, écritures compensatoires) sont enregistrés dans un journal **append-only** (`cash_ledger_entries` / `cashLedger`).
-   - Aucune suppression ou modification d'écriture validée n'est autorisée (protégé par trigger PostgreSQL dans `backend-go/supabase/migrations/002_multi_tenant_and_ledger.sql` et vérifié côté API Express).
+   - Aucune suppression ou modification d'écriture validée n'est autorisée (protégé par trigger PostgreSQL et vérifié côté API).
    - Les remboursements créent exclusivement de nouvelles écritures compensatoires (`REFUND_OUT`) liées à l'écriture d'origine (`parentEntryId`) avec justification obligatoire, contrôle anti-sur-remboursement et `Idempotency-Key`.
    - Tous les montants en Francs CFA (`FCFA` / `XOF`) sont stockés et calculés en **entiers stricts** (aucun flottant).
 
@@ -25,7 +25,7 @@ Feuille de route architecturale, métier et technique alignée sur le Master Pro
    - Clés d'idempotence (`Idempotency-Key`) obligatoires sur toutes les mutations critiques.
 
 5. **Architecture SaaS commercialisable (Entitlements centralisés)**
-   - Catalogue centralisé de plans (`STARTER`, `PRO`) stockant leurs limites (`maxStations`, `maxUsers`, `allowCrossStationAnalytics`, `allowInventoryModule`, `allowLoyaltyCRM`, `allowCompensatingRefunds`, `monthlyPriceFCFA`) en base (`subscription_plans`, migration 006 ; 009 ajoute un STARTER technique gratuit pour l'onboarding). **Les prix commerciaux sont saisis par le SuperAdmin, jamais codés en dur.**
+   - Catalogue centralisé de plans (`STARTER`, `PRO`) stockant leurs limites en base (`subscription_plans`). Les prix commerciaux sont saisis par le SuperAdmin, jamais codés en dur.
    - Portail **SuperAdmin** dédié permettant de modifier les offres à chaud, gérer les entreprises clientes (création, changement de plan, suspension, réactivation), enregistrer les paiements manuels d'abonnement et consulter le journal d'audit.
 
 ---
@@ -46,10 +46,10 @@ Feuille de route architecturale, métier et technique alignée sur le Master Pro
 - [x] **Backend Go 1.22+** : `go test ./...` réussi avec Go 1.22.10 et 1.23.9 ; routes SMS/planning PostgreSQL et JWT.
 
 ### B. Reste à exécuter lors du déploiement sur votre infrastructure cible (Hors Sandbox)
-- [x] **Déploiement API Go** : CORS explicite (`CORS_ORIGINS`, jamais `*` en prod, fallback localhost), secrets documentés dans `docs/deployment.md`, rôle DB `erp_api` NOBYPASSRLS (migration 008), contexte `set_config('app.tenant_id'/'app.station_id')` posé dans chaque transaction, tests d'isolation inter-entreprises/stations et sans claim de station (`go test ./internal/repository`). Alignement Site URL / Redirect URLs Supabase documenté (domaine réel à renseigner).
-- [x] **Provisionnement Supabase PostgreSQL** : projet `erpLav`, **migrations 001–009 livrées** (`backend-go/supabase/migrations/`) : 22+ tables métier et RLS ; 008 = rôle `erp_api NOBYPASSRLS` + RLS opérationnelle, 009 = plan STARTER « Découverte » gratuit pour l'auto-inscription. **État d'application à vérifier au déploiement** (le dashboard du projet indiquait 005 comme dernière migration appliquée) : appliquer 006–009 puis semer les offres STARTER 10 000 / PRO 20 000 FCFA via le portail SuperAdmin. `SUPABASE_DB_URL` (rôle `erp_api`) et `SUPABASE_JWT_SECRET` restent à renseigner dans les secrets de l'hébergement cible.
-- [x] **Authentification JWT / Supabase Auth réelle** : implémentée côté Node et Go, profils démo réservés au mode démo. Les vrais comptes/rôles doivent être rattachés via `erp_memberships` ; aucun compte réel n’a été testé.
+- [x] **Déploiement API Go** : CORS explicite (`CORS_ORIGINS`, jamais `*` en prod, fallback localhost), secrets documentés, rôle DB dédié, contexte tenant/station posé dans chaque transaction, tests d'isolation inter-entreprises/stations.
+- [x] **Provisionnement PostgreSQL** : 22+ tables métier et RLS ; rôle DB dédié + RLS opérationnelle, plan STARTER technique gratuit pour l'onboarding. État d'application à vérifier au déploiement : appliquer les migrations puis semer les offres STARTER et PRO via le portail SuperAdmin. `DATABASE_URL` reste à renseigner dans les secrets de l'hébergement cible.
+- [x] **Authentification JWT réelle** : implémentée côté Go, profils démo réservés au mode démo. Les vrais comptes/rôles doivent être rattachés ; aucun compte réel n'a été testé.
 - [ ] **Pont ESC/POS Matériel Direct (Optionnel)** : connecter une imprimante thermique Bluetooth/USB directe (en complément de l'impression thermique 58mm/80mm et export PDF déjà intégrés).
 - [ ] **Monitoring & Sauvegardes** : sauvegardes quotidiennes/PITR et alertes `/health`/`/ready` non activées ; destination d’alerte et hébergement non fournis.
 
-Détails et limites de persistance Express/Go : `docs/implementation_status.md` et `backend-go/README.md`.
+Détails et limites de persistance : documentation interne du projet.

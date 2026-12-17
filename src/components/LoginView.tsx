@@ -17,6 +17,7 @@ import {
   ShieldCheck,
   Sparkles,
   Store,
+  Sun,
   UserRoundPlus,
   Loader2,
 } from 'lucide-react';
@@ -40,6 +41,7 @@ interface LoginViewProps {
   signupReady?: boolean;
   configError?: string;
   onLogin: (session: AuthSession) => void;
+  onDemoMode?: () => void;
   space?: 'app' | 'admin' | null;
 }
 
@@ -150,6 +152,7 @@ export function LoginView({
   signupReady = false,
   configError = '',
   onLogin,
+  onDemoMode,
   space,
 }: LoginViewProps) {
   const location = useLocation();
@@ -213,8 +216,8 @@ export function LoginView({
         setNotice('Adresse confirmée. Quelques informations suffisent pour préparer votre espace.');
       }
 
-      // Supabase returns short-lived credentials in the URL. Keep them only in
-      // tab-scoped storage while completing the flow, then remove them from history.
+      // Les jetons d'authentification sont stockés uniquement dans
+      // le stockage d'onglet pendant le flux, puis retirés de l'historique.
       window.history.replaceState({}, document.title, window.location.pathname);
       return;
     }
@@ -388,7 +391,7 @@ export function LoginView({
     <div className="space-y-3">
       {!configured && !configError && (
         <p role="status" className="rounded-2xl border border-amber-500/20 bg-amber-500/10 p-4 text-sm leading-relaxed text-amber-700 dark:text-amber-200">
-          L’authentification Supabase n’est pas configurée côté serveur. Aucun espace de démonstration n’est disponible ; contactez l’administrateur.
+          L’authentification n’est pas configurée côté serveur. Aucun espace de démonstration n’est disponible ; contactez l’administrateur.
         </p>
       )}
       {configError && (
@@ -396,16 +399,26 @@ export function LoginView({
           {configError}
         </p>
       )}
+      {onDemoMode && (
+        <button
+          type="button"
+          onClick={onDemoMode}
+          role="status"
+          className="flex w-full items-center justify-center gap-2 rounded-2xl border border-cyan-500/30 bg-cyan-500/10 px-4 py-3 text-sm font-semibold text-cyan-700 dark:text-cyan-300 hover:bg-cyan-500/20 transition"
+        >
+          <Sun className="w-4 h-4" /> Continuer en mode démo hors ligne
+        </button>
+      )}
       {configured && !emailActionsReady && view === 'login' && !isAdmin && (
         <p role="status" className="rounded-2xl border border-amber-500/20 bg-amber-500/10 p-4 text-xs leading-relaxed text-amber-700 dark:text-amber-200">
-          La connexion reste disponible, mais les e-mails d’inscription et de récupération attendent une URL de redirection Supabase valide.
+          La connexion reste disponible, mais les e-mails d’inscription et de récupération attendent une URL de redirection valide.
         </p>
       )}
       {configured && !signupReady && (view === 'login' || view === 'onboarding') && !isAdmin && (
         <p role="status" className="rounded-2xl border border-amber-500/20 bg-amber-500/10 p-4 text-xs leading-relaxed text-amber-700 dark:text-amber-200">
           {emailActionsReady
             ? 'L’inscription est temporairement indisponible : l’URL de redirection, le schéma ERP et le forfait de démarrage doivent être vérifiés.'
-            : 'La création de votre espace attend la configuration du callback e-mail Supabase, des migrations ERP et du forfait de démarrage.'}
+            : 'La création de votre espace attend la configuration du callback e-mail, des migrations ERP et du forfait de démarrage.'}
         </p>
       )}
       {notice && (
@@ -424,13 +437,13 @@ export function LoginView({
           type="password"
           autoComplete={view === 'login' ? 'current-password' : 'new-password'}
           required
-          minLength={view === 'login' ? 1 : 10}
+          minLength={view === 'login' ? 1 : 5}
           maxLength={256}
           value={password}
           onChange={(event) => setPassword(event.target.value)}
           className={inputClassName}
         />
-        {view !== 'login' && <span className="mt-2 block text-xs font-normal text-slate-500 dark:text-slate-400">10 caractères minimum.</span>}
+        {view !== 'login' && <span className="mt-2 block text-xs font-normal text-slate-500 dark:text-slate-400">5 caractères minimum.</span>}
       </label>
       {(view === 'signup' || view === 'reset-password') && (
         <label className={labelClassName}>
@@ -439,7 +452,7 @@ export function LoginView({
             type="password"
             autoComplete="new-password"
             required
-            minLength={10}
+            minLength={5}
             maxLength={256}
             value={passwordConfirmation}
             onChange={(event) => setPasswordConfirmation(event.target.value)}
@@ -900,7 +913,7 @@ export function LoginView({
                 )}
 
                 <div className="mt-7 flex items-center justify-center gap-2 border-t border-slate-200/80 pt-5 text-[11px] text-slate-400 dark:border-white/10 dark:text-slate-500">
-                  <ShieldCheck className="h-3.5 w-3.5" /> Accès sécurisé par Supabase Auth
+                  <ShieldCheck className="h-3.5 w-3.5" /> Accès sécurisé par authentification
                 </div>
               </>
             )}

@@ -19,7 +19,7 @@
 | Dashboard Analytique | Calculé côté client | `src/components/InteractiveCharts.tsx` | Déplacer tous les calculs vers `GET /api/v1/analytics/overview` + SSE temps réel + comparatif 5 stations |
 | Portail SuperAdmin & Plans SaaS | Absent | — | Créer `/superadmin` + moteur centralisé d'entitlements configurables |
 | PWA & Mode Hors-Ligne | Manifest + SW actifs | `vite.config.ts`, `src/components/OfflineIndicator.tsx` | Bloquer strictement les écritures financières hors-ligne et ajouter clés d'idempotence |
-| Backend Go & Supabase | Squelette initial | `backend-go/` | Enrichir avec migrations `001`–`008` RLS, package `ledger`, `entitlements`, `analytics` et tests Go |
+| Backend Go | Squelette initial | `backend-go/` | Enrichir avec migrations RLS, package `ledger`, `entitlements`, `analytics` et tests Go |
 
 ## 3. Risques et Dette Technique identifiés
 1. **Absence de grand livre immuable** : le solde de caisse était incrémenté en place sans journal d'écritures ni remboursements compensatoires.

@@ -34,7 +34,7 @@ Enregistrement manuel et validation par le SuperAdmin. Aucun paiement en ligne o
 
 # 1. TA MISSION
 
-Tu es un architecte logiciel senior, expert en Go, PostgreSQL, Supabase, React, SaaS multi-tenant, cybersécurité, systèmes ERP et conception Mobile First.
+Tu es un architecte logiciel senior, expert en Go, PostgreSQL, React, SaaS multi-tenant, cybersécurité, systèmes ERP et conception Mobile First.
 
 Tu interviens directement dans le repository ServLavAuto.
 
@@ -71,7 +71,6 @@ Examiner :
 - src/components/WashersView.tsx
 - backend-go/
 - backend-go/internal/
-- backend-go/supabase/migrations/
 - docs/
 - tests/
 
@@ -161,7 +160,7 @@ Ne jamais utiliser un simple contrôle de visibilité frontend comme mécanisme 
 
 # 4. SYSTÈME D'AUTHENTIFICATION ET SÉPARATION DES ESPACES
 
-Implémenter une authentification réelle avec Supabase Auth et validation JWT dans le backend Go.
+Implémenter une authentification réelle avec validation JWT dans le backend Go.
 
 Ne jamais accepter un rôle, un tenant ou un statut de souscription directement depuis des en-têtes HTTP non vérifiés.
 
@@ -900,8 +899,8 @@ Stack à préserver ou consolider :
 - Go 1.23 ou version compatible retenue après audit.
 - Chi.
 - pgx/v5.
-- Supabase PostgreSQL.
-- Supabase Auth.
+- PostgreSQL.
+- Authentification JWT.
 - SQL et migrations versionnées.
 - React.
 - TypeScript.
@@ -929,7 +928,7 @@ Ne jamais laisser deux backends écrire simultanément dans les mêmes données 
 
 Supprimer les simulations de rôles et les identités prédéfinies avant la mise en production.
 
-# 13. MODÈLE DE DONNÉES SUPABASE
+# 13. MODÈLE DE DONNÉES
 
 Auditer les migrations existantes avant d'ajouter les suivantes.
 
@@ -1409,7 +1408,7 @@ Maintenir la compatibilité pendant la transition du backend.
 - Catalogue des permissions.
 - Fiche commerciale STARTER / PRO.
 - Modèle de données.
-- Migrations Supabase.
+- Migrations.
 - API Go.
 - Console SuperAdmin.
 - Gestion des abonnements.

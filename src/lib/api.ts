@@ -42,7 +42,7 @@ export interface SessionContext {
   stationId: string;
   actorRole: UserRole;
   actorEmail: string;
-  authMode?: 'demo' | 'supabase';
+  authMode?: 'demo';
 }
 
 const CACHE_KEY_PREFIX = 'washflow_workspace_cache_v2_';
@@ -182,7 +182,7 @@ async function request<T>(
   };
   const auth = storedAuth();
   if (auth?.accessToken) headers.Authorization = `Bearer ${auth.accessToken}`;
-  if (ctx.authMode !== 'supabase' && !auth?.accessToken) {
+  if (!auth?.accessToken) {
     headers['x-actor-role'] = ctx.actorRole;
     headers['x-actor-email'] = ctx.actorEmail;
   }

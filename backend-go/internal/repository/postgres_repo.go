@@ -5,13 +5,14 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+
 	"github.com/ivoirewash/erp-backend/internal/auth"
 	"github.com/ivoirewash/erp-backend/internal/domain"
 )
 
-type SupabaseRepo struct{ pool *sql.DB }
+type PostgresRepo struct{ pool *sql.DB }
 
-func NewSupabaseRepo(pool *sql.DB) *SupabaseRepo { return &SupabaseRepo{pool: pool} }
+func NewPostgresRepo(pool *sql.DB) *PostgresRepo { return &PostgresRepo{pool: pool} }
 func scoped(ctx context.Context) (string, string, error) {
 	id, ok := auth.FromContext(ctx)
 	if !ok {
@@ -21,7 +22,7 @@ func scoped(ctx context.Context) (string, string, error) {
 	return returnID, station, err
 }
 
-func (r *SupabaseRepo) GetTicketByID(ctx context.Context, id string) (*domain.WashTicket, error) {
+func (r *PostgresRepo) GetTicketByID(ctx context.Context, id string) (*domain.WashTicket, error) {
 	tenant, station, err := scoped(ctx)
 	if err != nil {
 		return nil, err
@@ -36,7 +37,7 @@ func (r *SupabaseRepo) GetTicketByID(ctx context.Context, id string) (*domain.Wa
 	_ = json.Unmarshal(opts, &t.ExtraOptions)
 	return &t, nil
 }
-func (r *SupabaseRepo) SaveTicket(ctx context.Context, t *domain.WashTicket) error {
+func (r *PostgresRepo) SaveTicket(ctx context.Context, t *domain.WashTicket) error {
 	tenant, station, err := scoped(ctx)
 	if err != nil {
 		return err
@@ -47,7 +48,7 @@ func (r *SupabaseRepo) SaveTicket(ctx context.Context, t *domain.WashTicket) err
 	_, err = r.pool.ExecContext(ctx, `INSERT INTO wash_tickets(id,ticket_number,license_plate,vehicle_model,category,client_name,client_phone,package_id,package_name,extra_options,bay_id,washer_id,status,base_price_fcfa,options_price_fcfa,discount_fcfa,total_fcfa,is_loyalty_free,cash_received_fcfa,change_returned_fcfa,washer_commission_fcfa,created_at,started_at,paid_at,tenant_id,station_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($11,''),NULLIF($12,'')::uuid,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26) ON CONFLICT(id) DO UPDATE SET bay_id=EXCLUDED.bay_id,washer_id=EXCLUDED.washer_id,status=EXCLUDED.status,cash_received_fcfa=EXCLUDED.cash_received_fcfa,change_returned_fcfa=EXCLUDED.change_returned_fcfa,started_at=EXCLUDED.started_at,paid_at=EXCLUDED.paid_at WHERE wash_tickets.tenant_id=EXCLUDED.tenant_id AND wash_tickets.station_id=EXCLUDED.station_id`, t.ID, t.TicketNumber, t.LicensePlate, t.VehicleModel, t.Category, t.ClientName, t.ClientPhone, t.PackageID, t.PackageName, opts, t.BayID, t.WasherID, t.Status, t.BasePriceFCFA, t.OptionsPriceFCFA, t.DiscountFCFA, t.TotalFCFA, t.IsLoyaltyFree, t.CashReceivedFCFA, t.ChangeReturnedFCFA, t.WasherCommission, t.CreatedAt, t.StartedAt, t.PaidAt, tenant, station)
 	return err
 }
-func (r *SupabaseRepo) GetBayByID(ctx context.Context, id string) (*domain.WashBay, error) {
+func (r *PostgresRepo) GetBayByID(ctx context.Context, id string) (*domain.WashBay, error) {
 	tenant, station, err := scoped(ctx)
 	if err != nil {
 		return nil, err
@@ -59,7 +60,7 @@ func (r *SupabaseRepo) GetBayByID(ctx context.Context, id string) (*domain.WashB
 	}
 	return &b, nil
 }
-func (r *SupabaseRepo) SaveBay(ctx context.Context, b *domain.WashBay) error {
+func (r *PostgresRepo) SaveBay(ctx context.Context, b *domain.WashBay) error {
 	tenant, station, err := scoped(ctx)
 	if err != nil {
 		return err
@@ -67,7 +68,7 @@ func (r *SupabaseRepo) SaveBay(ctx context.Context, b *domain.WashBay) error {
 	_, err = r.pool.ExecContext(ctx, `UPDATE wash_bays SET status=$2,current_ticket_id=NULLIF($3,'')::uuid,updated_at=NOW() WHERE id=$1 AND tenant_id=$4 AND station_id=$5`, b.ID, b.Status, b.CurrentTicketID, tenant, station)
 	return err
 }
-func (r *SupabaseRepo) GetPackageByID(ctx context.Context, id string) (*domain.ServicePackage, error) {
+func (r *PostgresRepo) GetPackageByID(ctx context.Context, id string) (*domain.ServicePackage, error) {
 	row := r.pool.QueryRowContext(ctx, `SELECT id,name,description,duration_minutes,commission_rate,prices_fcfa,shampoo_ml,wax_ml,rim_cleaner_ml FROM service_packages WHERE id=$1`, id)
 	var p domain.ServicePackage
 	var prices []byte
@@ -77,7 +78,7 @@ func (r *SupabaseRepo) GetPackageByID(ctx context.Context, id string) (*domain.S
 	_ = json.Unmarshal(prices, &p.PricesFCFA)
 	return &p, nil
 }
-func (r *SupabaseRepo) GetOpenCashSession(ctx context.Context) (*domain.CashRegisterSession, error) {
+func (r *PostgresRepo) GetOpenCashSession(ctx context.Context) (*domain.CashRegisterSession, error) {
 	tenant, station, err := scoped(ctx)
 	if err != nil {
 		return nil, err
@@ -89,7 +90,7 @@ func (r *SupabaseRepo) GetOpenCashSession(ctx context.Context) (*domain.CashRegi
 	}
 	return &s, nil
 }
-func (r *SupabaseRepo) SaveCashSession(ctx context.Context, s *domain.CashRegisterSession) error {
+func (r *PostgresRepo) SaveCashSession(ctx context.Context, s *domain.CashRegisterSession) error {
 	tenant, station, err := scoped(ctx)
 	if err != nil {
 		return err
@@ -97,7 +98,7 @@ func (r *SupabaseRepo) SaveCashSession(ctx context.Context, s *domain.CashRegist
 	_, err = r.pool.ExecContext(ctx, `UPDATE cash_sessions SET total_cash_in_fcfa=$2,total_cash_out_fcfa=$3,expected_cash_fcfa=$4,counted_cash_fcfa=$5,variance_fcfa=$6,closed_at=$7,status=$8 WHERE id=$1 AND tenant_id=$9 AND station_id=$10`, s.ID, s.TotalCashInFCFA, s.TotalCashOutFCFA, s.ExpectedCashFCFA, s.CountedCashFCFA, s.VarianceFCFA, s.ClosedAt, s.Status, tenant, station)
 	return err
 }
-func (r *SupabaseRepo) SaveCashExpense(ctx context.Context, e *domain.CashExpense) error {
+func (r *PostgresRepo) SaveCashExpense(ctx context.Context, e *domain.CashExpense) error {
 	tenant, station, err := scoped(ctx)
 	if err != nil {
 		return err
@@ -105,7 +106,7 @@ func (r *SupabaseRepo) SaveCashExpense(ctx context.Context, e *domain.CashExpens
 	_, err = r.pool.ExecContext(ctx, `INSERT INTO cash_expenses(id,session_id,category,description,amount_fcfa,created_at) SELECT $1,$2,$3,$4,$5,$6 WHERE EXISTS(SELECT 1 FROM cash_sessions WHERE id=$2 AND tenant_id=$7 AND station_id=$8)`, e.ID, e.SessionID, e.Category, e.Description, e.AmountFCFA, e.CreatedAt, tenant, station)
 	return err
 }
-func (r *SupabaseRepo) GetCustomerLoyalty(ctx context.Context, plate string) (*domain.CustomerLoyalty, error) {
+func (r *PostgresRepo) GetCustomerLoyalty(ctx context.Context, plate string) (*domain.CustomerLoyalty, error) {
 	tenant, _, err := scoped(ctx)
 	if err != nil {
 		return nil, err
@@ -117,7 +118,7 @@ func (r *SupabaseRepo) GetCustomerLoyalty(ctx context.Context, plate string) (*d
 	}
 	return &c, nil
 }
-func (r *SupabaseRepo) UpsertCustomerLoyalty(ctx context.Context, plate, name, phone, model string, cat domain.VehicleCategory, spent int, freeUsed bool) (*domain.CustomerLoyalty, error) {
+func (r *PostgresRepo) UpsertCustomerLoyalty(ctx context.Context, plate, name, phone, model string, cat domain.VehicleCategory, spent int, freeUsed bool) (*domain.CustomerLoyalty, error) {
 	tenant, _, err := scoped(ctx)
 	if err != nil {
 		return nil, err
@@ -128,7 +129,7 @@ func (r *SupabaseRepo) UpsertCustomerLoyalty(ctx context.Context, plate, name, p
 	}
 	return r.GetCustomerLoyalty(ctx, plate)
 }
-func (r *SupabaseRepo) DeductInventory(ctx context.Context, shampooML, waxML, rimML int) error {
+func (r *PostgresRepo) DeductInventory(ctx context.Context, shampooML, waxML, rimML int) error {
 	tenant, station, err := scoped(ctx)
 	if err != nil {
 		return err

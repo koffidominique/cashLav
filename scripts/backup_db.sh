@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Sauvegarde logique quotidienne de secours (complément PITR Supabase).
+# Sauvegarde logique quotidienne de secours (complément PITR PostgreSQL).
 #
-# Supabase fournit PITR (7 jours Free/Pro) et sauvegardes quotidiennes, mais une
+# PostgreSQL fournit PITR et sauvegardes quotidiennes, mais une
 # copie logique indépendante, hors du projet, protège contre :
 #   - la suppression accidentelle du projet entier,
 #   - une corruption logique propagée par réplication,
-#   - une perte d'accès au compte Supabase.
+#   - une perte d'accès au compte.
 #
 # Cron : 15 3 * * * /opt/ivoirewash/scripts/backup_db.sh >> /var/log/ivoirewash-backup.log 2>&1
 #
-# Variables : SUPABASE_DB_URL (rôle erp_api), BACKUP_DIR (défaut /var/backups/ivoirewash)
+# Variables : DATABASE_URL (rôle erp_api), BACKUP_DIR (défaut /var/backups/ivoirewash)
 # Rétention locale : 30 jours. Chiffrer le volume de destination (LUKS/S3 SSE).
 set -euo pipefail
 
@@ -18,13 +18,13 @@ RETENTION_DAYS="${RETENTION_DAYS:-30}"
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 mkdir -p "$BACKUP_DIR"
 
-if [ -z "${SUPABASE_DB_URL:-}" ]; then
-  echo "$(date -u +%FT%TZ) [ERROR] SUPABASE_DB_URL manquant" >&2
+if [ -z "${DATABASE_URL:-}" ]; then
+  echo "$(date -u +%FT%TZ) [ERROR] DATABASE_URL manquant" >&2
   exit 1
 fi
 
 outfile="$BACKUP_DIR/ivoirewash-$STAMP.dump"
-if pg_dump "$SUPABASE_DB_URL" --format=custom --compress=6 \
+if pg_dump "$DATABASE_URL" --format=custom --compress=6 \
      --exclude-data='audit_logs*' \
      -f "$outfile"; then
   sha256sum "$outfile" > "$outfile.sha256"
