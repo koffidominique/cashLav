@@ -84,3 +84,186 @@ describe('Fastify foundation routes', () => {
     await app.close();
   });
 });
+
+describe('Business route RBAC guards', () => {
+  const base = {
+    config,
+    database: database(),
+    tokenVerifier,
+    logger: false,
+  };
+  const membershipsFor = () => ({
+    listActiveMemberships: vi.fn().mockResolvedValue([
+      {
+        tenantId: 'tenant-a',
+        stationIds: ['station-a'],
+        role: 'CASHIER',
+        permissions: ['tickets.create', 'tickets.view'],
+      },
+    ]),
+  });
+
+  it('rejects ticket creation without valid tenant/station scope headers', async () => {
+    const repository = membershipsFor();
+    const app = await buildApp({ ...base, memberships: repository });
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/tickets',
+      headers: { authorization: 'Bearer trusted-token', 'x-tenant-id': 'tenant-b', 'x-station-id': 'station-a' },
+      payload: { tenantId: 'tenant-b', stationId: 'station-a', vehicleCategory: 'VOITURE', servicePackageId: 'pkg-1' },
+    });
+    expect(response.statusCode).toBe(403);
+    expect(response.json().code).toBe('TENANT_SCOPE_DENIED');
+    expect(repository.listActiveMemberships).toHaveBeenCalled();
+    await app.close();
+  });
+
+  it('rejects ticket creation when the permission is missing', async () => {
+    const repository = {
+      listActiveMemberships: vi.fn().mockResolvedValue([
+        { tenantId: 'tenant-a', stationIds: ['station-a'], role: 'CASHIER', permissions: ['tickets.view'] },
+      ]),
+    };
+    const app = await buildApp({ ...base, memberships: repository });
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/tickets',
+      headers: { authorization: 'Bearer trusted-token', 'x-tenant-id': 'tenant-a', 'x-station-id': 'station-a' },
+      payload: { tenantId: 'tenant-a', stationId: 'station-a', vehicleCategory: 'VOITURE', servicePackageId: 'pkg-1' },
+    });
+    expect(response.statusCode).toBe(403);
+    expect(response.json().code).toBe('PERMISSION_DENIED');
+    await app.close();
+  });
+
+  it('rejects station snapshot without a token or outside station scope', async () => {
+    const repository = membershipsFor();
+    const app = await buildApp({ ...base, memberships: repository });
+    const absent = await app.inject({ method: 'GET', url: '/api/v1/stations/station-a/snapshot' });
+    expect(absent.statusCode).toBe(401);
+    const denied = await app.inject({
+      method: 'GET',
+      url: '/api/v1/stations/station-b/snapshot',
+      headers: { authorization: 'Bearer trusted-token', 'x-tenant-id': 'tenant-a', 'x-station-id': 'station-b' },
+    });
+    expect(denied.statusCode).toBe(403);
+    expect(denied.json().code).toBe('STATION_MISMATCH');
+    await app.close();
+  });
+});
+
+describe('Analytics overview route', () => {
+  const fakeDb = { execute: async () => ({ rows: [] }) } as never;
+  const analyticsMemberships = () => ({
+    listActiveMemberships: vi.fn().mockResolvedValue([
+      {
+        tenantId: 'tenant-a',
+        stationIds: ['station-a'],
+        role: 'CASHIER',
+        permissions: ['analytics.view'],
+      },
+    ]),
+  });
+  const ownerMemberships = () => ({
+    listActiveMemberships: vi.fn().mockResolvedValue([
+      {
+        tenantId: 'tenant-a',
+        stationIds: [],
+        role: 'OWNER',
+        permissions: ['analytics.view'],
+      },
+    ]),
+  });
+
+  it('rejects anonymous and out-of-tenant requests', async () => {
+    const repository = analyticsMemberships();
+    const app = await buildApp({ config, database: database(), tokenVerifier, memberships: repository, logger: false });
+    const anonymous = await app.inject({ method: 'GET', url: '/api/v1/app/analytics/overview?tenantId=tenant-a', headers: { 'x-tenant-id': 'tenant-a' } });
+    expect(anonymous.statusCode).toBe(401);
+    const foreign = await app.inject({
+      method: 'GET',
+      url: '/api/v1/app/analytics/overview?tenantId=tenant-b',
+      headers: { authorization: 'Bearer trusted-token', 'x-tenant-id': 'tenant-b', 'x-station-id': 'station-a' },
+    });
+    expect(foreign.statusCode).toBe(403);
+    expect(foreign.json().code).toBe('TENANT_SCOPE_DENIED');
+    await app.close();
+  });
+
+  it('refuses cashier cross-station scope (ALL) like the Go handler', async () => {
+    const repository = analyticsMemberships();
+    const app = await buildApp({ config, database: { health: { ping: async () => undefined }, db: fakeDb }, tokenVerifier, memberships: repository, logger: false });
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/v1/app/analytics/overview?tenantId=tenant-a&station=ALL',
+      headers: { authorization: 'Bearer trusted-token', 'x-tenant-id': 'tenant-a', 'x-station-id': 'station-a' },
+    });
+    expect(response.statusCode).toBe(403);
+    expect(response.json().code).toBe('CROSS_STATION_DENIED');
+    await app.close();
+  });
+
+  it('returns server-computed overview for an authorized station scope', async () => {
+    const repository = analyticsMemberships();
+    const app = await buildApp({ config, database: { health: { ping: async () => undefined }, db: fakeDb }, tokenVerifier, memberships: repository, logger: false });
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/v1/app/analytics/overview?tenantId=tenant-a&stationId=station-a&period=7d',
+      headers: { authorization: 'Bearer trusted-token', 'x-tenant-id': 'tenant-a', 'x-station-id': 'station-a' },
+    });
+    expect(response.statusCode).toBe(200);
+    const body = response.json();
+    expect(body.scope).toBe('station');
+    expect(body.period).toBe('7d');
+    expect(body.stationId).toBe('station-a');
+    expect(Number.isInteger(body.kpis.generatedRevenueFCFA)).toBe(true);
+    expect(Array.isArray(body.stationComparison)).toBe(true);
+    await app.close();
+  });
+
+  it('allows OWNER cross-station scope', async () => {
+    const repository = ownerMemberships();
+    const app = await buildApp({ config, database: { health: { ping: async () => undefined }, db: fakeDb }, tokenVerifier, memberships: repository, logger: false });
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/v1/app/analytics/overview?tenantId=tenant-a&station=ALL',
+      headers: { authorization: 'Bearer trusted-token', 'x-tenant-id': 'tenant-a' },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().scope).toBe('tenant');
+    await app.close();
+  });
+});
+
+describe('Ticket creation scope', () => {
+  const base = { config, database: database(), tokenVerifier, logger: false };
+  const cashier = () => ({
+    listActiveMemberships: vi.fn().mockResolvedValue([
+      {
+        tenantId: 'tenant-a',
+        stationIds: ['station-a'],
+        role: 'CASHIER',
+        permissions: ['tickets.create'],
+      },
+    ]),
+  });
+
+  it('rejects cross-station ticket creation even within the right tenant', async () => {
+    const repository = cashier();
+    const app = await buildApp({
+      ...base,
+      database: { health: { ping: async () => undefined }, db: { execute: async () => ({ rows: [] }) } as never },
+      memberships: repository,
+    });
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/tickets',
+      headers: { authorization: 'Bearer trusted-token', 'x-tenant-id': 'tenant-a', 'x-station-id': 'station-a' },
+      payload: { tenantId: 'tenant-a', stationId: 'station-b', vehicleCategory: 'VOITURE', servicePackageId: 'pkg-1' },
+    });
+    expect(response.statusCode).toBe(403);
+    expect(response.json().code).toBe('STATION_MISMATCH');
+    expect(repository.listActiveMemberships).toHaveBeenCalled();
+    await app.close();
+  });
+});

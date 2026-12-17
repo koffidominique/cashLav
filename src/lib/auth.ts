@@ -1,4 +1,4 @@
-import type { UserRole } from '../types/erp.ts';
+import type { UserRole } from "../types/erp.ts";
 
 export interface AuthSession {
   accessToken: string;
@@ -11,7 +11,6 @@ export interface AuthSession {
 }
 
 export interface AuthConfig {
-  mode: 'demo';
   configured: boolean;
   emailActionsReady: boolean;
   signupReady: boolean;
@@ -40,43 +39,47 @@ export interface OnboardingDetails {
   pinCodeConfirm?: string;
 }
 
-const KEY = 'ivoirewash_auth_session';
+const KEY = "ivoirewash_auth_session";
 const APP_ROLES: readonly UserRole[] = [
-  'SUPERADMIN',
-  'OWNER',
-  'MANAGER',
-  'TENANT_ADMIN',
-  'STATION_MANAGER',
-  'CASHIER',
+  "SUPERADMIN",
+  "OWNER",
+  "MANAGER",
+  "TENANT_ADMIN",
+  "STATION_MANAGER",
+  "CASHIER",
 ];
 
 let refreshInFlight: Promise<AuthSession | null> | null = null;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function isAuthSession(value: unknown): value is AuthSession {
   return (
     isRecord(value) &&
-    typeof value.accessToken === 'string' &&
+    typeof value.accessToken === "string" &&
     value.accessToken.length > 0 &&
-    typeof value.refreshToken === 'string' &&
+    typeof value.refreshToken === "string" &&
     value.refreshToken.length > 0 &&
-    typeof value.expiresAt === 'number' &&
+    typeof value.expiresAt === "number" &&
     Number.isFinite(value.expiresAt) &&
-    typeof value.email === 'string' &&
-    typeof value.tenantId === 'string' &&
-    typeof value.stationId === 'string' &&
-    typeof value.actorRole === 'string' &&
+    typeof value.email === "string" &&
+    typeof value.tenantId === "string" &&
+    typeof value.stationId === "string" &&
+    typeof value.actorRole === "string" &&
     APP_ROLES.includes(value.actorRole as UserRole)
   );
 }
 
-async function responseJSON(response: Response): Promise<Record<string, unknown>> {
-  const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
-  if (contentType && !contentType.includes('json')) {
-    throw new Error('La route Auth ne renvoie pas de JSON. Vérifiez le proxy /api et le backend Go.');
+async function responseJSON(
+  response: Response,
+): Promise<Record<string, unknown>> {
+  const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+  if (contentType && !contentType.includes("json")) {
+    throw new Error(
+      "La route Auth ne renvoie pas de JSON. Vérifiez le proxy /api et le backend Go.",
+    );
   }
   try {
     const value: unknown = await response.json();
@@ -87,7 +90,9 @@ async function responseJSON(response: Response): Promise<Record<string, unknown>
 }
 
 function responseError(data: Record<string, unknown>, fallback: string): Error {
-  return new Error(typeof data.error === 'string' && data.error.trim() ? data.error : fallback);
+  return new Error(
+    typeof data.error === "string" && data.error.trim() ? data.error : fallback,
+  );
 }
 
 export function storedAuth(): AuthSession | null {
@@ -108,7 +113,7 @@ export function storedAuth(): AuthSession | null {
 }
 
 export function saveAuth(session: AuthSession): void {
-  if (!isAuthSession(session)) throw new Error('Réponse de session invalide');
+  if (!isAuthSession(session)) throw new Error("Réponse de session invalide");
   sessionStorage.setItem(KEY, JSON.stringify(session));
 }
 
@@ -123,7 +128,7 @@ export function clearAuth(): void {
     // est suffixée par e-mail, mais on purge par préfixe pour couvrir aussi
     // les snapshots créés avant l'ajout du suffixe ou sur un autre compte.
     for (const key of Object.keys(localStorage)) {
-      if (key.startsWith('washflow_workspace_cache_v2_')) {
+      if (key.startsWith("washflow_workspace_cache_v2_")) {
         localStorage.removeItem(key);
       }
     }
@@ -133,104 +138,138 @@ export function clearAuth(): void {
 }
 
 export function hasPendingAuthCallback(): boolean {
-  if (typeof window === 'undefined') return false;
-  const fragment = new URLSearchParams(window.location.hash.startsWith('#') ? window.location.hash.slice(1) : window.location.hash);
-  const query = new URLSearchParams(window.location.search);
-  return ['access_token', 'refresh_token', 'error', 'error_description', 'type'].some(
-    (key) => fragment.has(key) || query.has(key)
+  if (typeof window === "undefined") return false;
+  const fragment = new URLSearchParams(
+    window.location.hash.startsWith("#")
+      ? window.location.hash.slice(1)
+      : window.location.hash,
   );
+  const query = new URLSearchParams(window.location.search);
+  return [
+    "access_token",
+    "refresh_token",
+    "error",
+    "error_description",
+    "type",
+  ].some((key) => fragment.has(key) || query.has(key));
 }
 
 export async function authConfig(): Promise<AuthConfig> {
-  const response = await fetch('/api/v1/auth/config', { cache: 'no-store' });
+  const response = await fetch("/api/v1/auth/config", { cache: "no-store" });
   const data = await responseJSON(response);
-  if (!response.ok) throw responseError(data, 'Configuration authentification indisponible');
-  if (data.mode !== 'demo') {
-    throw new Error('Réponse invalide de l’API Auth. Vérifiez la route /api et le backend Go.');
-  }
+  if (!response.ok)
+    throw responseError(data, "Configuration authentification indisponible");
   return {
-    mode: data.mode,
     configured: data.configured === true,
     emailActionsReady: data.emailActionsReady === true,
     signupReady: data.signupReady === true,
   };
 }
 
-export async function login(email: string, password: string): Promise<AuthSession> {
-  const response = await fetch('/api/v1/auth/login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+export async function login(
+  email: string,
+  password: string,
+): Promise<AuthSession> {
+  const response = await fetch("/api/v1/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email, password }),
   });
   const data = await responseJSON(response);
-  if (!response.ok) throw responseError(data, 'Connexion impossible');
-  if (!isAuthSession(data.session)) throw new Error('Réponse de session invalide');
+  if (!response.ok) throw responseError(data, "Connexion impossible");
+  if (!isAuthSession(data.session))
+    throw new Error("Réponse de session invalide");
   saveAuth(data.session);
   return data.session;
 }
 
-export async function signUp(email: string, password: string, fullName: string): Promise<SignupResult> {
-  if (password.length < 5) throw new Error('Le mot de passe doit contenir au moins 5 caractères.');
-  const response = await fetch('/api/v1/auth/signup', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+export async function signUp(
+  email: string,
+  password: string,
+  fullName: string,
+): Promise<SignupResult> {
+  if (password.length < 5)
+    throw new Error("Le mot de passe doit contenir au moins 5 caractères.");
+  const response = await fetch("/api/v1/auth/signup", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email, password, fullName }),
   });
   const data = await responseJSON(response);
-  if (!response.ok) throw responseError(data, 'Inscription impossible');
+  if (!response.ok) throw responseError(data, "Inscription impossible");
   const result: SignupResult = {
-    message: typeof data.message === 'string' ? data.message : 'Vérifiez votre boîte e-mail pour continuer.',
+    message:
+      typeof data.message === "string"
+        ? data.message
+        : "Vérifiez votre boîte e-mail pour continuer.",
     pendingEmailConfirmation: data.pendingEmailConfirmation === true,
   };
-  if (typeof data.accessToken === 'string') result.accessToken = data.accessToken;
-  if (typeof data.refreshToken === 'string') result.refreshToken = data.refreshToken;
+  if (typeof data.accessToken === "string")
+    result.accessToken = data.accessToken;
+  if (typeof data.refreshToken === "string")
+    result.refreshToken = data.refreshToken;
   return result;
 }
 
 export async function requestPasswordReset(email: string): Promise<string> {
-  const response = await fetch('/api/v1/auth/recover', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+  const response = await fetch("/api/v1/auth/recover", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email }),
   });
   const data = await responseJSON(response);
-  if (!response.ok) throw responseError(data, 'Demande de récupération impossible');
-  return typeof data.message === 'string'
+  if (!response.ok)
+    throw responseError(data, "Demande de récupération impossible");
+  return typeof data.message === "string"
     ? data.message
-    : 'Si un compte correspond à cette adresse, un e-mail de récupération va être envoyé.';
+    : "Si un compte correspond à cette adresse, un e-mail de récupération va être envoyé.";
 }
 
-export async function updatePassword(accessToken: string, password: string): Promise<void> {
-  if (password.length < 5) throw new Error('Le mot de passe doit contenir au moins 5 caractères.');
-  const response = await fetch('/api/v1/auth/password', {
-    method: 'POST',
+export async function updatePassword(
+  accessToken: string,
+  password: string,
+): Promise<void> {
+  if (password.length < 5)
+    throw new Error("Le mot de passe doit contenir au moins 5 caractères.");
+  const response = await fetch("/api/v1/auth/password", {
+    method: "POST",
     headers: {
-      'Content-Type': 'application/json',
+      "Content-Type": "application/json",
       Authorization: `Bearer ${accessToken}`,
     },
     body: JSON.stringify({ password }),
   });
   const data = await responseJSON(response);
-  if (!response.ok) throw responseError(data, 'Le mot de passe n’a pas pu être modifié');
+  if (!response.ok)
+    throw responseError(data, "Le mot de passe n’a pas pu être modifié");
 }
 
 export async function completeOnboarding(
   tokens: PendingAuthTokens,
-  details: OnboardingDetails
+  details: OnboardingDetails,
 ): Promise<AuthSession> {
   // Validate PIN code if provided
-  if (details.pinCode && (!details.pinCodeConfirm || details.pinCode !== details.pinCodeConfirm)) {
-    throw new Error('Les codes PIN ne correspondent pas.');
+  if (
+    details.pinCode &&
+    (!details.pinCodeConfirm || details.pinCode !== details.pinCodeConfirm)
+  ) {
+    throw new Error("Les codes PIN ne correspondent pas.");
   }
-  
-  const response = await fetch('/api/v1/auth/onboarding', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...details, accessToken: tokens.accessToken, refreshToken: tokens.refreshToken }),
+
+  const response = await fetch("/api/v1/auth/onboarding", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      ...details,
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+    }),
   });
   const data = await responseJSON(response);
-  if (!response.ok) throw responseError(data, 'Création de l’entreprise impossible');
-  if (!isAuthSession(data.session)) throw new Error('Réponse de session invalide après inscription');
+  if (!response.ok)
+    throw responseError(data, "Création de l’entreprise impossible");
+  if (!isAuthSession(data.session))
+    throw new Error("Réponse de session invalide après inscription");
   saveAuth(data.session);
   return data.session;
 }
@@ -242,14 +281,15 @@ export function refreshAuth(): Promise<AuthSession | null> {
 
   refreshInFlight = (async () => {
     try {
-      const response = await fetch('/api/v1/auth/refresh', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      const response = await fetch("/api/v1/auth/refresh", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ refreshToken: old.refreshToken }),
       });
       const data = await responseJSON(response);
       if (!response.ok || !isAuthSession(data.session)) {
-        if (!response.ok && storedAuth()?.refreshToken === old.refreshToken) clearAuth();
+        if (!response.ok && storedAuth()?.refreshToken === old.refreshToken)
+          clearAuth();
         return null;
       }
       const session = {
@@ -270,13 +310,14 @@ export function refreshAuth(): Promise<AuthSession | null> {
 export async function restoreAuth(): Promise<AuthSession | null> {
   let current = storedAuth();
   if (!current) return null;
-  if (current.expiresAt * 1000 < Date.now() + 30_000) current = await refreshAuth();
+  if (current.expiresAt * 1000 < Date.now() + 30_000)
+    current = await refreshAuth();
   if (!current) return null;
 
   try {
-    const response = await fetch('/api/v1/auth/session', {
+    const response = await fetch("/api/v1/auth/session", {
       headers: { Authorization: `Bearer ${current.accessToken}` },
-      cache: 'no-store',
+      cache: "no-store",
     });
     if (response.status === 401) return refreshAuth();
     const data = await responseJSON(response);
@@ -288,10 +329,20 @@ export async function restoreAuth(): Promise<AuthSession | null> {
     const session: AuthSession = {
       accessToken: current.accessToken,
       refreshToken: current.refreshToken,
-      expiresAt: typeof verified.expiresAt === 'number' ? verified.expiresAt : current.expiresAt,
-      email: typeof verified.email === 'string' ? verified.email : current.email,
-      tenantId: typeof verified.tenantId === 'string' ? verified.tenantId : current.tenantId,
-      stationId: typeof verified.stationId === 'string' ? verified.stationId : current.stationId,
+      expiresAt:
+        typeof verified.expiresAt === "number"
+          ? verified.expiresAt
+          : current.expiresAt,
+      email:
+        typeof verified.email === "string" ? verified.email : current.email,
+      tenantId:
+        typeof verified.tenantId === "string"
+          ? verified.tenantId
+          : current.tenantId,
+      stationId:
+        typeof verified.stationId === "string"
+          ? verified.stationId
+          : current.stationId,
       actorRole: verified.role as UserRole,
     };
     if (!isAuthSession(session)) {
@@ -309,10 +360,10 @@ export async function restoreAuth(): Promise<AuthSession | null> {
 export async function logout(): Promise<void> {
   const current = storedAuth();
   clearAuth();
-  await fetch('/api/v1/auth/logout', {
-    method: 'POST',
+  await fetch("/api/v1/auth/logout", {
+    method: "POST",
     headers: {
-      'Content-Type': 'application/json',
+      "Content-Type": "application/json",
       ...(current ? { Authorization: `Bearer ${current.accessToken}` } : {}),
     },
     body: JSON.stringify({}),

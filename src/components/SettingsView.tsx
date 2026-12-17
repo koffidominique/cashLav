@@ -91,13 +91,11 @@ interface SettingsViewProps {
     simulateFailureRatePercent?: number;
   }) => Promise<void>;
   onSendSms: (payload: {
-    ticketId?: string;
     recipientPhone?: string;
     clientName?: string;
     customMessage?: string;
     triggerType?: 'MANUAL_RESEND' | 'GATEWAY_TEST';
   }) => Promise<SmsMessageLog>;
-  onResetDemo: () => Promise<void>;
   sessionCtx: SessionContext;
   onSubmitSubscriptionRequest: (
     action: SubscriptionAction,
@@ -113,13 +111,13 @@ const SECTIONS: Array<{
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'company', label: 'Entreprise & Station', icon: Building2 },
-  { id: 'bays', label: 'Postes & Baies', icon: CarFront },
-  { id: 'tariffs', label: 'Tarifs & Commissions', icon: Tag },
-  { id: 'catalog', label: 'Catalogue métier', icon: Database },
-  { id: 'sms', label: 'Passerelle SMS CI', icon: MessageSquare },
-  { id: 'preferences', label: 'PWA & Préférences', icon: SlidersHorizontal },
-];
+    { id: 'company', label: 'Entreprise & Station', icon: Building2 },
+    { id: 'bays', label: 'Postes & Baies', icon: CarFront },
+    { id: 'tariffs', label: 'Tarifs & Commissions', icon: Tag },
+    { id: 'catalog', label: 'Catalogue métier', icon: Database },
+    { id: 'sms', label: 'Passerelle SMS CI', icon: MessageSquare },
+    { id: 'preferences', label: 'PWA & Préférences', icon: SlidersHorizontal },
+  ];
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   workspace,
@@ -138,7 +136,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onSaveTariffs,
   onSaveSmsConfig,
   onSendSms,
-  onResetDemo,
   sessionCtx,
   onSubmitSubscriptionRequest,
 }) => {
@@ -215,7 +212,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     const saved = localStorage.getItem(RECEIPT_PREF_KEY);
     return saved === 'thermal-58' || saved === 'a4-pdf' ? saved : 'thermal-80';
   });
-  const [confirmReset, setConfirmReset] = useState(false);
 
   // Abonnement : demande initiale, renouvellement ou changement d'offre.
   const [subOpen, setSubOpen] = useState(false);
@@ -377,22 +373,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setFeedback('Format d’impression par défaut mis à jour pour ce terminal.');
   };
 
-  const handleResetDemo = async () => {
-    if (!isOnline) return;
-    setBusy(true);
-    setFeedback('');
-    setErrorMsg('');
-    try {
-      await onResetDemo();
-      setConfirmReset(false);
-      setFeedback('Environnement réinitialisé aux valeurs de démonstration.');
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Erreur réinitialisation');
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const SUB_ACTION_LABELS: Record<SubscriptionAction, string> = {
     new: 'Demande d\u2019abonnement',
     renew: 'Renouvellement',
@@ -450,11 +430,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   setFeedback('');
                   setErrorMsg('');
                 }}
-                className={`relative min-h-[38px] px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
-                  active
-                    ? 'text-cyan-600 dark:text-cyan-300'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
+                className={`relative min-h-[38px] px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${active
+                  ? 'text-cyan-600 dark:text-cyan-300'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
               >
                 {active && (
                   <motion.span
@@ -551,9 +530,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       e.preventDefault();
                       void handleLogoFile(e.dataTransfer.files?.[0]);
                     }}
-                    className={`brand-conic-frame w-[120px] h-[120px] rounded-[22px] ${
-                      canEditTenantAndTariffs ? 'cursor-pointer' : 'opacity-70'
-                    }`}
+                    className={`brand-conic-frame w-[120px] h-[120px] rounded-[22px] ${canEditTenantAndTariffs ? 'cursor-pointer' : 'opacity-70'
+                      }`}
                     title={canEditTenantAndTariffs ? 'Cliquer ou déposer une image' : undefined}
                   >
                     <div className="brand-conic-inner rounded-[20px] bg-white overflow-hidden flex items-center justify-center">
@@ -1288,11 +1266,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     key={fmt.id}
                     type="button"
                     onClick={() => handleReceiptFormatChange(fmt.id)}
-                    className={`min-h-[40px] rounded-xl text-xs font-medium transition-colors cursor-pointer px-2 ${
-                      defaultReceiptFmt === fmt.id
-                        ? 'bg-cyan-500/15 border border-cyan-500 text-cyan-600 dark:text-cyan-300'
-                        : 'bg-slate-50 dark:bg-[#0B0F17] erp-surface-sub text-slate-600 dark:text-slate-300'
-                    }`}
+                    className={`min-h-[40px] rounded-xl text-xs font-medium transition-colors cursor-pointer px-2 ${defaultReceiptFmt === fmt.id
+                      ? 'bg-cyan-500/15 border border-cyan-500 text-cyan-600 dark:text-cyan-300'
+                      : 'bg-slate-50 dark:bg-[#0B0F17] erp-surface-sub text-slate-600 dark:text-slate-300'
+                      }`}
                   >
                     {fmt.label}
                   </button>
@@ -1313,9 +1290,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </p>
               </div>
               <span
-                className={`text-xs font-semibold ${
-                  isOnline ? 'text-emerald-500' : 'text-amber-500'
-                }`}
+                className={`text-xs font-semibold ${isOnline ? 'text-emerald-500' : 'text-amber-500'
+                  }`}
               >
                 {isOnline ? 'En ligne' : 'Hors-ligne'}
               </span>
@@ -1363,40 +1339,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </button>
             </div>
 
-            <div className="pt-4 border-t border-slate-100 dark:border-white/[0.06] space-y-2.5">
-              <div className="text-xs font-medium text-slate-700 dark:text-slate-200">
-                Réinitialisation environnement de démonstration
-              </div>
-              {!confirmReset ? (
-                <button
-                  type="button"
-                  disabled={!isOnline || busy}
-                  onClick={() => setConfirmReset(true)}
-                  className="min-h-[40px] px-4 rounded-xl border border-rose-500/35 bg-rose-500/10 text-xs font-medium text-rose-500 hover:bg-rose-500/20 disabled:opacity-45 inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Réinitialiser les données démo</span>
-                </button>
-              ) : (
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={!isOnline || busy}
-                    onClick={handleResetDemo}
-                    className="min-h-[40px] px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold cursor-pointer"
-                  >
-                    Confirmer la réinitialisation
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmReset(false)}
-                    className="min-h-[40px] px-3 rounded-xl erp-surface-sub text-xs text-slate-600 dark:text-slate-300 cursor-pointer"
-                  >
-                    Annuler
-                  </button>
-                </div>
-              )}
-            </div>
+
           </section>
         </motion.div>
       )}

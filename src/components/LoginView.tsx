@@ -41,7 +41,6 @@ interface LoginViewProps {
   signupReady?: boolean;
   configError?: string;
   onLogin: (session: AuthSession) => void;
-  onDemoMode?: () => void;
   space?: 'app' | 'admin' | null;
 }
 
@@ -152,7 +151,6 @@ export function LoginView({
   signupReady = false,
   configError = '',
   onLogin,
-  onDemoMode,
   space,
 }: LoginViewProps) {
   const location = useLocation();
@@ -353,39 +351,39 @@ export function LoginView({
   const showSubmit = view !== 'confirmation';
   const marketingCopy = isAdmin
     ? {
-        badge: 'Console de la plateforme',
-        title: 'Gardez une vue claire sur votre activité.',
-        body: 'Un accès dédié pour superviser la plateforme et accompagner les équipes de vos stations.',
-      }
+      badge: 'Console de la plateforme',
+      title: 'Gardez une vue claire sur votre activité.',
+      body: 'Un accès dédié pour superviser la plateforme et accompagner les équipes de vos stations.',
+    }
     : isOnboarding
       ? {
-          badge: 'Votre espace · étape par étape',
-          title: 'Un bon départ, sans complexité.',
-          body: 'Définissez votre entreprise et votre première station. Votre espace de gestion prend forme en quelques étapes guidées.',
-        }
+        badge: 'Votre espace · étape par étape',
+        title: 'Un bon départ, sans complexité.',
+        body: 'Définissez votre entreprise et votre première station. Votre espace de gestion prend forme en quelques étapes guidées.',
+      }
       : view === 'signup'
         ? {
-            badge: 'Bienvenue chez WashPilot',
-            title: 'Votre activité mérite un espace à sa mesure.',
-            body: 'Créez votre compte, puis configurez votre entreprise et votre première station dans un parcours guidé.',
-          }
+          badge: 'Bienvenue chez WashPilot',
+          title: 'Votre activité mérite un espace à sa mesure.',
+          body: 'Créez votre compte, puis configurez votre entreprise et votre première station dans un parcours guidé.',
+        }
         : view === 'recover' || view === 'reset-password'
           ? {
-              badge: 'Accès sécurisé',
-              title: 'Retrouvez votre espace en toute confiance.',
-              body: 'Quelques étapes simples pour récupérer l’accès et reprendre le suivi de votre activité.',
-            }
+            badge: 'Accès sécurisé',
+            title: 'Retrouvez votre espace en toute confiance.',
+            body: 'Quelques étapes simples pour récupérer l’accès et reprendre le suivi de votre activité.',
+          }
           : view === 'confirmation'
             ? {
-                badge: 'Vérification de votre adresse',
-                title: 'Votre prochaine étape est dans votre boîte e-mail.',
-                body: 'Confirmez votre adresse pour continuer la création de votre espace professionnel.',
-              }
+              badge: 'Vérification de votre adresse',
+              title: 'Votre prochaine étape est dans votre boîte e-mail.',
+              body: 'Confirmez votre adresse pour continuer la création de votre espace professionnel.',
+            }
             : {
-                badge: 'Stations de lavage · Côte d’Ivoire',
-                title: 'Votre station brille, votre gestion aussi.',
-                body: 'Retrouvez tickets, équipes et caisse au même endroit, et pilotez chaque journée en toute clarté.',
-              };
+              badge: 'Stations de lavage · Côte d’Ivoire',
+              title: 'Votre station brille, votre gestion aussi.',
+              body: 'Retrouvez tickets, équipes et caisse au même endroit, et pilotez chaque journée en toute clarté.',
+            };
 
   const statusContent = (
     <div className="space-y-3">
@@ -398,16 +396,6 @@ export function LoginView({
         <p role="alert" className="rounded-2xl border border-rose-500/20 bg-rose-500/10 p-4 text-sm leading-relaxed text-rose-600 dark:text-rose-300">
           {configError}
         </p>
-      )}
-      {onDemoMode && (
-        <button
-          type="button"
-          onClick={onDemoMode}
-          role="status"
-          className="flex w-full items-center justify-center gap-2 rounded-2xl border border-cyan-500/30 bg-cyan-500/10 px-4 py-3 text-sm font-semibold text-cyan-700 dark:text-cyan-300 hover:bg-cyan-500/20 transition"
-        >
-          <Sun className="w-4 h-4" /> Continuer en mode démo hors ligne
-        </button>
       )}
       {configured && !emailActionsReady && view === 'login' && !isAdmin && (
         <p role="status" className="rounded-2xl border border-amber-500/20 bg-amber-500/10 p-4 text-xs leading-relaxed text-amber-700 dark:text-amber-200">
@@ -680,36 +668,33 @@ export function LoginView({
           return (
             <section
               key={step.title}
-              className={`rounded-2xl border p-4 transition-colors duration-200 ${
-                active
-                  ? 'border-cyan-500/35 bg-cyan-500/[0.06] dark:bg-cyan-400/[0.07]'
-                  : completed
-                    ? 'border-emerald-500/20 bg-emerald-500/[0.03] dark:bg-emerald-400/[0.04]'
-                    : 'border-slate-200/80 bg-white/70 dark:border-white/10 dark:bg-white/[0.02]'
-              }`}
+              className={`rounded-2xl border p-4 transition-colors duration-200 ${active
+                ? 'border-cyan-500/35 bg-cyan-500/[0.06] dark:bg-cyan-400/[0.07]'
+                : completed
+                  ? 'border-emerald-500/20 bg-emerald-500/[0.03] dark:bg-emerald-400/[0.04]'
+                  : 'border-slate-200/80 bg-white/70 dark:border-white/10 dark:bg-white/[0.02]'
+                }`}
             >
               <div className="flex gap-3">
                 <div className="mt-0.5 shrink-0">
-                  <span className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-semibold ${
-                    completed
-                      ? 'bg-emerald-500 text-white'
-                      : active
-                        ? 'bg-cyan-500 text-white'
-                        : 'bg-slate-100 text-slate-400 dark:bg-white/[0.06] dark:text-slate-500'
-                  }`}>
+                  <span className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-semibold ${completed
+                    ? 'bg-emerald-500 text-white'
+                    : active
+                      ? 'bg-cyan-500 text-white'
+                      : 'bg-slate-100 text-slate-400 dark:bg-white/[0.06] dark:text-slate-500'
+                    }`}>
                     {completed ? <Check aria-hidden="true" className="h-4 w-4" /> : index + 1}
                   </span>
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-start gap-3">
                     <div className="min-w-0 flex-1">
-                      <p className={`font-semibold leading-6 ${
-                        completed
-                          ? 'text-slate-500 line-through dark:text-slate-400'
-                          : active
-                            ? 'text-slate-900 dark:text-white'
-                            : 'text-slate-500 dark:text-slate-400'
-                      }`}>
+                      <p className={`font-semibold leading-6 ${completed
+                        ? 'text-slate-500 line-through dark:text-slate-400'
+                        : active
+                          ? 'text-slate-900 dark:text-white'
+                          : 'text-slate-500 dark:text-slate-400'
+                        }`}>
                         {step.title}
                       </p>
                       <p className={`mt-0.5 text-sm leading-5 ${active ? 'text-slate-600 dark:text-slate-400' : 'text-slate-500/70 dark:text-slate-500'}`}>
@@ -718,13 +703,12 @@ export function LoginView({
                     </div>
                     <StepIcon
                       aria-hidden="true"
-                      className={`mt-0.5 h-5 w-5 shrink-0 ${
-                        completed
-                          ? 'text-emerald-500/60'
-                          : active
-                            ? 'text-cyan-600 dark:text-cyan-300'
-                            : 'text-slate-400/60 dark:text-slate-500/60'
-                      }`}
+                      className={`mt-0.5 h-5 w-5 shrink-0 ${completed
+                        ? 'text-emerald-500/60'
+                        : active
+                          ? 'text-cyan-600 dark:text-cyan-300'
+                          : 'text-slate-400/60 dark:text-slate-500/60'
+                        }`}
                     />
                   </div>
 

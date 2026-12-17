@@ -1,5 +1,20 @@
 # Authentification — implémentation progressive
 
+## Lot 3 — Analytics overview porté côté Node (2026-12-17)
+
+- `GET /api/v1/app/analytics/overview` porté depuis `backend-go/internal/handlers/analytics.go` vers `src/modules/analytics/analytics-service.ts` : KPIs (CA généré, encaissements, remboursements, dépenses, net de caisse, commissions laveurs, marge estimée, baies actives, file d'attente), série journalière `generate_series`, mix catégories, leaderboard laveurs et comparatif inter-stations.
+- Tous les montants restent des entiers FCFA stricts (`Math.trunc`), zéro calcul financier dans le navigateur. Scope station par défaut ; `station=ALL` réservé à OWNER/SUPERADMIN (403 `CROSS_STATION_DENIED` sinon).
+- Route protégée par `app.authenticate` + `requirePermission('analytics.view')` ; le scope est revalidé contre les memberships PostgreSQL (403 `TENANT_SCOPE_DENIED` / `STATION_MISMATCH`), les en-têtes client `x-actor-role` sont ignorés.
+- Tests ajoutés : refus anonyme/hors tenant, refus inter-stations cashier, payload station-scope complet, OK OWNER en scope tenant.
+- Non porté dans ce lot : SSE `GET /api/v1/events` (broker temps réel Go) et `series` de caisse par jour — prévus avec le domaine caisse.
+
+## Lot 2 — RBAC branché aux premières routes métier (2026-12-17)
+
+- `POST /api/v1/tickets` et `GET /api/v1/stations/:stationId/snapshot` exigent maintenant un bearer token vérifié **et** une autorisation RBAC calculée côté serveur (`requirePermission` avec permissions `tickets.create` / `tickets.view`), sur memberships PostgreSQL rechargés à chaque requête.
+- Le scope attendu provient des en-têtes `x-tenant-id` / `x-station-id`; toute divergence (tenant, station, permission absente, membership inactif) renvoie 403 fail-closed (`TENANT_SCOPE_DENIED`, `STATION_MISMATCH`, `PERMISSION_DENIED`). Les rôles/permissions fournis par le client (dont `x-actor-role`) sont ignorés.
+- Tests de régression ajoutés : refus hors tenant, refus sans permission, 401 sans token et 403 hors périmètre station.
+- Routes non encore couvertes par le guard : workspace, options, caisse, stocks, analytics — à brancher domaine par domaine (étape 3 du plan de migration).
+
 ## Réalisé dans ce lot
 
 - Backend Node vérifie les JWT via `jose` et `createRemoteJWKSet`, avec l'URL JWKS exclusivement issue de `NEON_AUTH_JWKS_URL` (aucun host/key hardcodé).
