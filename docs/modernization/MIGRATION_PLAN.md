@@ -8,8 +8,8 @@ Stratégie progressive, préservation (« expand-and-contract ») et maintien du
 | 1 Fondation Node (Phase 2 du cahier des charges) | `backend-node` TS strict, Fastify, env Zod, Drizzle/Neon, OpenAPI, health/readiness | **Fondation locale en place**, pas de build de production connecté à Neon ni de migration |
 | 2 Auth/RBAC (Phase 3 du cahier des charges) | JWT jose, identity, membership DB, RBAC et adapter frontend | **Partiel**: JWT/session/repository, politique pure et guard générique `requirePermission` codés; station scope fail-closed; le guard n'est pas encore appliqué aux routes métier et le frontend n'est pas basculé; validation DDL Neon requise |
 | 3 Domaine par domaine | Clients/véhicules/catalogue, tickets, stations/baies/laveurs/planning, caisse/ledger, stocks, analytics, SMS, abonnement/support/admin | Contrat documenté + tests de parité et bascule frontend pour chaque domaine |
-| 4 Offline | Migration IndexedDB compatible, attribution user/tenant/station, idempotence PG, conflits, coordination multi-onglets | Scénarios offline critiques, récupération persistante, aucune attribution d'un compte à un autre |
-| 5 Retrait Go | Suppression après recherche de toutes références, parité, migration des scripts et CI | Zéro fichier Go/outil Go requis; CI/build/déploiement Node only |
+| 4 Offline | Migration IndexedDB compatible, attribution user/tenant/station, idempotence PG, conflits, coordination multi-onglets | **Partiel**: replay limité au contexte tenant/station/email actif; conflits conservés; pas d'identifiant utilisateur vérifié ni d'idempotence PG ou coordination inter-onglets. Voir `PHASE_4_OFFLINE.md`. |
+| 5 Retrait Go | Suppression après recherche de toutes références, parité, migration des scripts et CI | **Bloqué — audit seulement**: 23 fichiers Go suivis, 91 routes Go inventoriées, aucune parité métier Node démontrée; ne rien retirer avant les sign-offs de `GO_RETIREMENT_GATE.md`. Go absent du workspace, tests Go non exécutables. |
 | 6 Stabilisation | Régression ERP, sécurité, performance, accessibilité, runbooks | Rapport de tests réel et limitations explicites |
 
 ## Garde-fous

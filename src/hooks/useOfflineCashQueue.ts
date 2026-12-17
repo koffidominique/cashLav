@@ -10,11 +10,13 @@ import {
   type OfflineCashQueueItem,
 } from '../lib/offlineCashQueue.ts';
 import type { WorkspaceSnapshot } from '../types/erp.ts';
+import type { SessionContext } from '../lib/api.ts';
 
 export function useOfflineCashQueue(
-  tenantId?: string,
+  session?: SessionContext,
   onWorkspaceSynced?: (ws: WorkspaceSnapshot) => void
 ) {
+  const tenantId = session?.tenantId;
   const isOnline = useOnlineStatus();
   const [items, setItems] = useState<OfflineCashQueueItem[]>([]);
   const [syncing, setSyncing] = useState(false);
@@ -28,10 +30,10 @@ export function useOfflineCashQueue(
   callbackRef.current = onWorkspaceSynced;
 
   const refreshQueue = useCallback(async () => {
-    const list = await listOfflineCashQueue(tenantId);
+    const list = await listOfflineCashQueue(session);
     setItems(list);
     return list;
-  }, [tenantId]);
+  }, [session]);
 
   const syncNow = useCallback(async () => {
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -39,7 +41,8 @@ export function useOfflineCashQueue(
     }
     setSyncing(true);
     try {
-      const res = await syncOfflineCashQueue((ws) => callbackRef.current?.(ws));
+      if (!session) return { synced: 0, conflicts: 0, remaining: items.filter((i) => i.status === 'PENDING' || i.status === 'SYNCING').length };
+      const res = await syncOfflineCashQueue(session, (ws) => callbackRef.current?.(ws));
       if (res.synced > 0 || res.conflicts > 0) {
         setLastSyncResult({
           synced: res.synced,
@@ -52,7 +55,7 @@ export function useOfflineCashQueue(
     } finally {
       setSyncing(false);
     }
-  }, [items, refreshQueue]);
+  }, [items, refreshQueue, session]);
 
   useEffect(() => {
     refreshQueue();
@@ -70,7 +73,7 @@ export function useOfflineCashQueue(
     if (!isOnline) return;
     let cancelled = false;
     (async () => {
-      const list = await listOfflineCashQueue(tenantId);
+      const list = await listOfflineCashQueue(session);
       const hasPending = list.some((i) => i.status === 'PENDING' || i.status === 'SYNCING');
       if (hasPending && !cancelled) {
         await syncNow();
@@ -116,9 +119,9 @@ export function useOfflineCashQueue(
   );
 
   const clearSynced = useCallback(async () => {
-    await clearSyncedOfflineItems(tenantId);
+    await clearSyncedOfflineItems(session);
     await refreshQueue();
-  }, [tenantId, refreshQueue]);
+  }, [session, refreshQueue]);
 
   return {
     items,

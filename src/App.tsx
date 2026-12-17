@@ -398,7 +398,7 @@ export default function App() {
   );
 
   const offlineQueue = useOfflineCashQueue(
-    sessionCtx.tenantId,
+    authSession ? sessionCtx : undefined,
     useCallback(
       (ws: WorkspaceSnapshot) => {
         if (!isWorkspaceSnapshot(ws)) {

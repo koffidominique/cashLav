@@ -29,17 +29,16 @@ const DB_VERSION = 1;
 const STORE_NAME = 'cash_payments_queue';
 const FALLBACK_LS_KEY = 'ivoirewash_offline_cash_queue_fallback_v1';
 export const OFFLINE_QUEUE_EVENT = 'ivoirewash:offline-queue-changed';
-// Conservation minimale : les données de la file contiennent des informations
-// client (nom, plaque, montants). Les entrées synchronisées sont purgées après
-// 24 h, les conflits non résolus après 7 jours (30 jours au total max).
+// Les données de la file contiennent des informations client (nom, plaque, montants).
+// Seules les entrées acquittées par le serveur sont purgées automatiquement après 24 h;
+// les conflits restent conservés jusqu'à une action explicite de l'utilisateur.
 const SYNCED_TTL_MS = 24 * 60 * 60 * 1000;
-const CONFLICT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 function isExpired(item: OfflineCashQueueItem, now = Date.now()): boolean {
   const ref = item.syncedAt ?? item.createdAt;
   const age = now - new Date(ref).getTime();
+  // Pending work and conflicts are never silently expired; only acknowledged rows may age out.
   if (item.status === 'SYNCED') return age > SYNCED_TTL_MS;
-  if (item.status === 'CONFLICT') return age > CONFLICT_TTL_MS;
   return false;
 }
 
@@ -162,10 +161,11 @@ async function idbDelete(idempotencyKey: string): Promise<void> {
   }
 }
 
-export async function listOfflineCashQueue(tenantId?: string): Promise<OfflineCashQueueItem[]> {
+export async function listOfflineCashQueue(scope?: Pick<SessionContext, 'tenantId' | 'stationId' | 'actorEmail'>): Promise<OfflineCashQueueItem[]> {
   await purgeExpiredOfflineItems();
+  if (!scope) return [];
   const all = await idbGetAll();
-  const filtered = tenantId ? all.filter((item) => item.tenantId === tenantId) : all;
+  const filtered = all.filter((item) => canSyncOfflineItemForContext(item, scope));
   return filtered.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
@@ -245,10 +245,11 @@ export async function removeOfflineQueueItem(idempotencyKey: string): Promise<vo
   emitQueueChanged();
 }
 
-export async function clearSyncedOfflineItems(tenantId?: string): Promise<void> {
+export async function clearSyncedOfflineItems(scope?: Pick<SessionContext, 'tenantId' | 'stationId' | 'actorEmail'>): Promise<void> {
+  if (!scope) return;
   const all = await idbGetAll();
   const targets = all.filter(
-    (item) => item.status === 'SYNCED' && (!tenantId || item.tenantId === tenantId)
+    (item) => item.status === 'SYNCED' && (!scope || canSyncOfflineItemForContext(item, scope))
   );
   for (const item of targets) {
     await idbDelete(item.idempotencyKey);
@@ -267,7 +268,13 @@ export function isNetworkError(err: unknown): boolean {
   return /Connexion réseau interrompue|Failed to fetch|NetworkError|Load failed|fetch/i.test(msg);
 }
 
+export function canSyncOfflineItemForContext(item: OfflineCashQueueItem, ctx: Pick<SessionContext, 'tenantId' | 'stationId' | 'actorEmail'>): boolean {
+  return item.tenantId === ctx.tenantId && item.stationId === ctx.stationId &&
+    item.actorEmail.trim().toLowerCase() === ctx.actorEmail.trim().toLowerCase();
+}
+
 export async function syncOfflineCashQueue(
+  ctx: Pick<SessionContext, 'tenantId' | 'stationId' | 'actorEmail'>,
   onWorkspaceUpdated?: (ws: WorkspaceSnapshot) => void
 ): Promise<{ synced: number; conflicts: number; remaining: number }> {
   if (activeSyncPromise) {
@@ -277,7 +284,7 @@ export async function syncOfflineCashQueue(
   activeSyncPromise = (async () => {
     const all = await idbGetAll();
     const pendingFifo = all
-      .filter((item) => item.status === 'PENDING' || item.status === 'SYNCING')
+      .filter((item) => (item.status === 'PENDING' || item.status === 'SYNCING') && canSyncOfflineItemForContext(item, ctx))
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -303,10 +310,10 @@ export async function syncOfflineCashQueue(
       try {
         const ws = await recordCashPayment(
           {
-            tenantId: item.tenantId,
-            stationId: item.stationId,
+            tenantId: ctx.tenantId,
+            stationId: ctx.stationId,
             actorRole: item.actorRole,
-            actorEmail: item.actorEmail,
+            actorEmail: ctx.actorEmail,
           },
           {
             ticketId: item.ticketId,
