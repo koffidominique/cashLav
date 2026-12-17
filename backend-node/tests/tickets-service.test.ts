@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   TicketsService,
   type TicketRecord,
@@ -140,8 +140,8 @@ describe("TicketsService (transactional)", () => {
   });
 });
 
-describe("Ticket route failure mapping", () => {
-  it("maps a transaction failure to an explicit 503 TICKETS_UNAVAILABLE", async () => {
+describe("Ticket route availability", () => {
+  it("returns 503 without starting an unverified transaction", async () => {
     const { buildApp } = await import("../src/app.js");
     const { AuthenticationError } = await import("../src/modules/auth/token-verifier.js");
     const config = { NODE_ENV: "test" as const, LOG_LEVEL: "silent" as const, FRONTEND_URL: "http://localhost:5173" };
@@ -158,10 +158,10 @@ describe("Ticket route failure mapping", () => {
     };
     const failingDb = {
       execute: async () => ({ rows: [] }),
-      transaction: async () => {
+      transaction: vi.fn(async () => {
         throw new Error("DB does not support transactions");
-      },
-    } as never;
+      }),
+    };
     const app = await buildApp({
       config,
       database: { health: { ping: async () => undefined }, db: failingDb },
@@ -187,6 +187,7 @@ describe("Ticket route failure mapping", () => {
     });
     expect(response.statusCode).toBe(503);
     expect(response.json().code).toBe("TICKETS_UNAVAILABLE");
+    expect(failingDb.transaction).not.toHaveBeenCalled();
     await app.close();
   });
 });

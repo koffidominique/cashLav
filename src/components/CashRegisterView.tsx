@@ -16,7 +16,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { useOnlineStatus } from '../hooks/useOnlineStatus.ts';
-import { generateIdempotencyKey, type SessionContext } from '../lib/api.ts';
+import { generateIdempotencyKey } from '../lib/api.ts';
 import {
   buildClosureReceiptData,
   buildWashReceiptData,
@@ -33,69 +33,14 @@ import {
   STAGGER_ITEM,
 } from '../lib/motion.ts';
 import { CashClosuresHistoryPanel } from './CashClosuresHistoryPanel.tsx';
+import { EMPTY_DENOMS, ENTRY_TYPE_LABELS, EXPENSE_CATEGORIES, type CashRegisterViewProps } from './cashRegisterContract.ts';
 import {
   EXPENSE_CATEGORY_LABELS,
   formatFCFA,
   type CashDenominationCount,
   type CashLedgerEntry,
   type ExpenseCategory,
-  type UserRole,
-  type WashTicket,
-  type WorkspaceSnapshot,
 } from '../types/erp.ts';
-
-interface CashRegisterViewProps {
-  workspace: WorkspaceSnapshot;
-  sessionCtx: SessionContext;
-  actorRole: UserRole;
-  queuedTicketIds?: Set<string>;
-  onOpenRegister: (openingFloatFCFA: number, idempotencyKey: string) => Promise<void>;
-  onAddExpense: (
-    payload: {
-      category: ExpenseCategory;
-      description: string;
-      amountFCFA: number;
-      washerId?: string;
-    },
-    idempotencyKey: string
-  ) => Promise<void>;
-  onRefund: (
-    payload: { parentEntryId: string; amountFCFA: number; reason: string },
-    idempotencyKey: string
-  ) => Promise<void>;
-  onCloseRegister: (
-    payload: { countedCashFCFA?: number; denominations?: CashDenominationCount },
-    idempotencyKey: string
-  ) => Promise<void>;
-  onOpenCheckout: (ticket: WashTicket) => void;
-  onOpenReceipt: (receipt: ReceiptDocumentData) => void;
-  onOpenNewTicket: () => void;
-}
-
-const EXPENSE_CATEGORIES: ExpenseCategory[] = [
-  'PRODUITS',
-  'CARBURANT_GROUPE',
-  'EAU_SODECI',
-  'AVANCE_LAVEUR',
-  'DIVERS',
-];
-
-const ENTRY_TYPE_LABELS: Record<CashLedgerEntry['entryType'], string> = {
-  OPENING_FLOAT: 'Fond initial',
-  PAYMENT_IN: 'Encaissement',
-  EXPENSE_OUT: 'Sortie / Dépense',
-  REFUND_OUT: 'Remboursement',
-  COMPENSATION_ADJUSTMENT: 'Ajustement',
-};
-
-const EMPTY_DENOMS: CashDenominationCount = {
-  b10000: 0,
-  b5000: 0,
-  b2000: 0,
-  b1000: 0,
-  b500: 0,
-  coins: 0,
-};
 
 export const CashRegisterView: React.FC<CashRegisterViewProps> = ({
   workspace,
@@ -108,6 +53,7 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({
   onCloseRegister,
   onOpenCheckout,
   onOpenReceipt,
+  onOpenNewTicket,
 }) => {
   const isOnline = useOnlineStatus();
   const openSession = workspace.cashSessions.find((s) => s.status === 'OUVERTE');
@@ -395,6 +341,7 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({
                     type="number"
                     min={0}
                     step={500}
+                    aria-label="Fond de caisse initial en FCFA"
                     value={floatInput}
                     onChange={(e) => setFloatInput(Math.max(0, Math.round(Number(e.target.value))))}
                     className="min-h-[44px] w-44 rounded-xl bg-slate-50 dark:bg-[#0B0F17] erp-surface-sub px-3.5 text-sm font-mono tabular-nums text-slate-900 dark:text-white"
