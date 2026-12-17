@@ -16,6 +16,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm ci --prefix backend-node
       - run: npm run lint
       - run: npm test
       - run: npm run build
@@ -24,6 +25,22 @@ jobs:
           name: dist
           path: dist/
           retention-days: 5
+
+  backend-node:
+    name: Backend Node.js — typecheck, tests, build, audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend-node/package-lock.json
+      - run: npm ci --prefix backend-node
+      - run: npm run typecheck:backend
+      - run: npm run test:backend
+      - run: npm run build:backend
+      - run: npm audit --prefix backend-node
 
   backend:
     name: Backend Go — vet, tests, build
