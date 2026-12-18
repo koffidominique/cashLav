@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import type { Database as DrizzleDatabase } from "../../config/database.js";
+import { AnalyticsRepository } from "../../repositories/analytics-repository.js";
 import type { ActorMembership } from "../authorization/rbac.js";
 
 export interface AnalyticsQuery {
@@ -75,7 +76,10 @@ const PERIOD_DAYS: Record<string, number | undefined> = {
  * unless OWNER cross-station access is granted, station-scoped too.
  */
 export class AnalyticsService {
-  constructor(private readonly db: DrizzleDatabase) {}
+  constructor(
+    private readonly db: DrizzleDatabase,
+    private readonly repository: AnalyticsRepository,
+  ) {}
 
   async overview(
     query: AnalyticsQuery,
@@ -143,74 +147,7 @@ export class AnalyticsService {
     stationFilter: string | null,
     from: Date,
   ): Promise<AnalyticsOverviewPayload["kpis"]> {
-    const kpiRows = await this.db.execute(sql`
-      SELECT COALESCE(SUM(t.total_fcfa), 0) AS gross,
-             COALESCE(SUM(t.washer_commission_fcfa), 0) AS commissions,
-             COUNT(*) FILTER (WHERE t.status = 'PAYE_ESPECES') AS paid_count,
-             COUNT(*) FILTER (WHERE t.status = 'EN_ATTENTE') AS waiting_count,
-             COUNT(*) FILTER (WHERE t.status = 'PRET_A_ENCAISSER') AS ready_count
-        FROM wash_tickets t
-       WHERE t.tenant_id = ${tenantId}
-         AND t.created_at >= ${from.toISOString()}
-         AND t.status <> 'ANNULE'
-         ${stationFilter ? sql`AND t.station_id = ${stationFilter}` : sql``}
-    `);
-    const kpiRow = (kpiRows.rows[0] ?? {}) as Record<string, unknown>;
-    const gross = toInt(kpiRow.gross);
-    const commissions = toInt(kpiRow.commissions);
-    const paidCount = toInt(kpiRow.paid_count);
-
-    const ledgerRows = await this.db.execute(sql`
-      SELECT COALESCE(SUM(l.amount_fcfa) FILTER (WHERE l.entry_type = 'PAYMENT_IN'), 0) AS cash_in,
-             COALESCE(SUM(l.amount_fcfa) FILTER (WHERE l.entry_type = 'REFUND_OUT'), 0) AS refunds,
-             COALESCE(SUM(l.amount_fcfa) FILTER (WHERE l.entry_type = 'EXPENSE_OUT'), 0) AS expenses
-        FROM cash_ledger_entries l
-       WHERE l.tenant_id = ${tenantId}
-         AND l.created_at >= ${from.toISOString()}
-         ${stationFilter ? sql`AND l.station_id = ${stationFilter}` : sql``}
-    `);
-    const ledgerRow = (ledgerRows.rows[0] ?? {}) as Record<string, unknown>;
-    const cashIn = toInt(ledgerRow.cash_in);
-    const refunds = toInt(ledgerRow.refunds);
-    const expenses = toInt(ledgerRow.expenses);
-
-    const bayRows = await this.db.execute(sql`
-      SELECT COUNT(*) FILTER (WHERE b.status = 'OCCUPEE') AS active_bays,
-             COUNT(*) AS total_bays
-        FROM wash_bays b
-       WHERE b.tenant_id = ${tenantId}
-         ${stationFilter ? sql`AND b.station_id = ${stationFilter}` : sql``}
-    `);
-    const bayRow = (bayRows.rows[0] ?? {}) as Record<string, unknown>;
-
-    let openDrawer: number | null = null;
-    if (stationFilter) {
-      const drawerRows = await this.db.execute(sql`
-        SELECT COALESCE(SUM(CASE WHEN entry_type IN ('OPENING_FLOAT', 'PAYMENT_IN') THEN amount_fcfa ELSE -amount_fcfa END), 0) AS drawer
-          FROM cash_ledger_entries
-         WHERE tenant_id = ${tenantId} AND station_id = ${stationFilter}
-      `);
-      openDrawer = toInt(
-        (drawerRows.rows[0] as Record<string, unknown> | undefined)?.drawer,
-      );
-    }
-
-    return {
-      generatedRevenueFCFA: gross,
-      cashCollectedFCFA: cashIn,
-      refundedFCFA: refunds,
-      expensesFCFA: expenses,
-      netCashResultFCFA: cashIn - refunds - expenses,
-      washerCommissionsFCFA: commissions,
-      estimatedMarginFCFA: gross - commissions - expenses,
-      paidTicketsCount: paidCount,
-      avgTicketFCFA: paidCount > 0 ? Math.floor(gross / paidCount) : 0,
-      activeBaysCount: toInt(bayRow.active_bays),
-      totalBaysCount: toInt(bayRow.total_bays),
-      waitingQueueCount: toInt(kpiRow.waiting_count),
-      readyToPayCount: toInt(kpiRow.ready_count),
-      openDrawerTheoreticalFCFA: openDrawer,
-    };
+    return this.repository.collectKpis(tenantId, stationFilter, from);
   }
 
   private async computeDailyRevenue(
@@ -225,9 +162,9 @@ export class AnalyticsService {
         FROM generate_series(${from.toISOString()}::date, CURRENT_DATE, '1 day') AS d(day)
         LEFT JOIN wash_tickets t
                ON t.tenant_id = ${tenantId}
-              AND t.created_at >= d.day
-              AND t.created_at < d.day + interval '1 day'
-              AND t.status <> 'ANNULE'
+AND t.status >= d.day
+               AND t.created_at < d.day + interval '1 day'
+               AND t.status NOT IN ('ANNULE', 'CANCELLED')
               ${stationFilter ? sql`AND t.station_id = ${stationFilter}` : sql``}
        GROUP BY d.day
        ORDER BY d.day
@@ -256,7 +193,7 @@ export class AnalyticsService {
         FROM wash_tickets t
        WHERE t.tenant_id = ${tenantId}
          AND t.created_at >= ${from.toISOString()}
-         AND t.status <> 'ANNULE'
+         AND t.status NOT IN ('ANNULE', 'CANCELLED')
          ${stationFilter ? sql`AND t.station_id = ${stationFilter}` : sql``}
        GROUP BY t.category
        ORDER BY 3 DESC
@@ -293,7 +230,7 @@ export class AnalyticsService {
         LEFT JOIN stations st ON st.id = t.station_id AND t.washer_id IS NOT NULL
        WHERE t.tenant_id = ${tenantId}
          AND t.created_at >= ${from.toISOString()}
-         AND t.status <> 'ANNULE'
+         AND t.status NOT IN ('ANNULE', 'CANCELLED')
          ${stationFilter ? sql`AND t.station_id = ${stationFilter}` : sql``}
        GROUP BY 1, 2, 3
       HAVING COUNT(*) > 0
@@ -321,18 +258,18 @@ export class AnalyticsService {
     const rows = await this.db.execute(sql`
       SELECT st.id::text AS station_id,
              st.name AS station_name,
-             COALESCE(st.commune, '') AS commune,
-             COUNT(t.id) FILTER (WHERE t.status <> 'ANNULE') AS wash_count,
-             COALESCE(SUM(t.total_fcfa) FILTER (WHERE t.status <> 'ANNULE'), 0) AS cash_in,
+             COALESCE(st.address, '') AS commune,
+             COUNT(t.id) FILTER (WHERE t.status NOT IN ('ANNULE', 'CANCELLED')) AS wash_count,
+             COALESCE(SUM(t.total_fcfa) FILTER (WHERE t.status NOT IN ('ANNULE', 'CANCELLED')), 0) AS cash_in,
              COUNT(b.id) AS total_bays,
-             COUNT(b.id) FILTER (WHERE b.status = 'OCCUPEE') AS active_bays,
-             EXISTS(SELECT 1 FROM cash_sessions cs WHERE cs.station_id = st.id AND cs.status = 'OUVERTE') AS cash_session_open
+             COUNT(b.id) FILTER (WHERE LOWER(b.status) IN ('occupee', 'occupied')) AS active_bays,
+             EXISTS(SELECT 1 FROM cash_sessions cs WHERE cs.station_id = st.id AND LOWER(cs.status) IN ('ouverte', 'open')) AS cash_session_open
         FROM stations st
         LEFT JOIN wash_tickets t ON t.station_id = st.id AND t.tenant_id = ${tenantId} AND t.created_at >= ${from.toISOString()}
         LEFT JOIN wash_bays b ON b.station_id = st.id
        WHERE st.tenant_id = ${tenantId}
          ${stationFilter ? sql`AND st.id = ${stationFilter}` : sql``}
-       GROUP BY st.id, st.name, st.commune
+       GROUP BY st.id, st.name, st.address
        ORDER BY st.name
     `);
     return rows.rows.map((row) => {

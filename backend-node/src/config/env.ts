@@ -12,6 +12,10 @@ const envSchema = z.object({
   NEON_AUTH_JWKS_URL: z.string().url().min(1),
   FRONTEND_URL: z.string().url(),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+  TICKETS_WRITES_ENABLED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
 }).superRefine((value, ctx) => {
   if (value.NODE_ENV === 'production') {
     if (!value.NEON_AUTH_ISSUER || !value.NEON_AUTH_AUDIENCE) {

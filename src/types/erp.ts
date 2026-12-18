@@ -10,6 +10,11 @@ export type TicketStatus =
 
 export type BayStatus = 'LIBRE' | 'OCCUPEE' | 'MAINTENANCE';
 export type WasherStatus = 'DISPONIBLE' | 'EN_POSTE' | 'REPOS';
+export type WashOrderStatus =
+  | 'EN_ATTENTE'
+  | 'EN_COURS'
+  | 'TERMINE'
+  | 'ANNULE';
 
 export type ExpenseCategory =
   | 'PRODUITS'
@@ -28,6 +33,13 @@ export type UserRole =
 
 export type PlanCode = 'STARTER' | 'PRO' | 'BUSINESS' | 'ENTERPRISE';
 export type TenantStatus = 'ACTIVE' | 'SUSPENDED' | 'TRIAL';
+
+export interface SessionContext {
+  tenantId: string;
+  stationId: string;
+  actorRole: UserRole;
+  actorEmail: string;
+}
 
 export interface PlanEntitlements {
   maxStations: number;

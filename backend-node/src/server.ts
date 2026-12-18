@@ -5,6 +5,7 @@ import { createDatabase } from "./config/database.js";
 import { parseEnv } from "./config/env.js";
 import { createNeonTokenVerifier } from "./modules/auth/token-verifier.js";
 import { PostgresMembershipRepository } from "./modules/auth/membership-repository.js";
+import { NeonAuthClient } from "./modules/auth/neon-auth-client.js";
 
 async function main(): Promise<void> {
   let pool: Pool | undefined;
@@ -12,13 +13,16 @@ async function main(): Promise<void> {
   try {
     const config = parseEnv();
     const tokenVerifier = createNeonTokenVerifier(config);
+    const neonAuthClient = new NeonAuthClient(config);
     const database = createDatabase(config);
     pool = database.pool;
     app = await buildApp({
       config,
-      database: { health: database.health } as any,
+      database: { health: database.health, db: database.db },
       tokenVerifier,
       memberships: new PostgresMembershipRepository(database.executor),
+      neonAuthClient,
+      ticketsWritesEnabled: config.TICKETS_WRITES_ENABLED,
     });
 
     let shuttingDown = false;

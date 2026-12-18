@@ -11,7 +11,7 @@ vi.mock('../lib/auth.ts', () => ({ clearAuth: vi.fn() }));
 vi.mock('../lib/api.ts', () => ({ fetchWorkspace: vi.fn(), fetchAnalyticsOverview: vi.fn(), getCachedWorkspace: vi.fn() }));
 vi.mock('../hooks/useStockAlerts.ts', () => ({ useStockAlerts: vi.fn(() => ({})) }));
 
-const session = { accessToken: 'token', refreshToken: 'refresh', expiresAt: 9e12, email: 'a@example.test', tenantId: 'tenant', stationId: 'station', actorRole: 'CASHIER' as const };
+const session = { accessToken: 'token', refreshToken: 'refresh', expiresAt: 9e12, email: 'a@example.test', userId: 'user1', tenantId: 'tenant', stationId: 'station', actorRole: 'CASHIER' as const };
 const ws = { activeStationId: 'station' } as WorkspaceSnapshot;
 
 beforeEach(() => {

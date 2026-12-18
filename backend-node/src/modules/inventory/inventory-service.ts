@@ -1,3 +1,5 @@
+import type { Database } from '../../config/database.js';
+
 export interface InventoryCreateRequest {
   name: string;
   unit?: string;
@@ -29,19 +31,19 @@ export interface InventoryItemResponse {
   minThreshold: number;
   unitCostFCFA: number;
   totalValueFCFA: number;
-  status: "OK" | "LOW_STOCK" | "OUT_OF_STOCK";
+  status: 'OK' | 'LOW_STOCK' | 'OUT_OF_STOCK';
 }
 
 export class InventoryService {
-  private static generateItemId(): string {
-    return "inv_" + Math.random().toString(16).slice(2, 14).padStart(12, "0");
+  private readonly storage: Map<string, InventoryItemResponse> = new Map();
+
+  private generateId(): string {
+    return `inv_${Math.random().toString(16).slice(2, 14).padStart(12, '0')}`;
   }
 
-  static async create(
-    req: InventoryCreateRequest,
-  ): Promise<{ item: InventoryItemResponse }> {
-    if (!req.name || req.name.trim() === "") {
-      throw new Error("Nom d'article requis");
+  async create(req: InventoryCreateRequest): Promise<{ item: InventoryItemResponse }> {
+    if (!req.name || req.name.trim() === '') {
+      throw new Error('Nom d\'article requis');
     }
 
     const quantity = req.quantity ?? 0;
@@ -49,139 +51,110 @@ export class InventoryService {
     const unitCostFCFA = req.unitCostFCFA ?? 0;
 
     if (quantity < 0 || minThreshold < 0 || unitCostFCFA < 0) {
-      throw new Error("Valeurs négatives interdites");
+      throw new Error('Valeurs négatives interdites');
     }
 
     const item: InventoryItemResponse = {
-      id: InventoryService.generateItemId(),
+      id: this.generateId(),
       name: req.name.trim(),
-      unit: req.unit || "unité",
+      unit: req.unit || 'unité',
       quantity,
       minThreshold,
       unitCostFCFA,
       totalValueFCFA: quantity * unitCostFCFA,
       status:
         quantity === 0
-          ? "OUT_OF_STOCK"
+          ? 'OUT_OF_STOCK'
           : quantity <= minThreshold
-            ? "LOW_STOCK"
-            : "OK",
+            ? 'LOW_STOCK'
+            : 'OK',
     };
 
+    this.storage.set(item.id, item);
     return { item };
   }
 
-  static async restock(
-    itemId: string,
-    req: InventoryRestockRequest,
-  ): Promise<{ item: InventoryItemResponse }> {
+  async restock(itemId: string, req: InventoryRestockRequest): Promise<{ item: InventoryItemResponse }> {
     if (req.quantity <= 0) {
-      throw new Error("Quantité de réapprovisionnement doit être positive");
+      throw new Error('Quantité de réapprovisionnement doit être positive');
     }
 
-    const newQuantity = 100 + req.quantity;
-    const item: InventoryItemResponse = {
-      id: itemId,
-      name: "Article exemple",
-      unit: "unité",
+    const item = this.storage.get(itemId);
+    if (!item) throw new Error('Article non trouvé');
+
+    const newQuantity = item.quantity + req.quantity;
+    const newTotalValue = newQuantity * (req.unitCostFCFA ?? item.unitCostFCFA ?? 0);
+
+    const updatedItem: InventoryItemResponse = {
+      ...item,
       quantity: newQuantity,
-      minThreshold: 5,
-      unitCostFCFA: req.unitCostFCFA ?? 500,
-      totalValueFCFA: newQuantity * (req.unitCostFCFA ?? 500),
-      status: newQuantity <= 5 ? "LOW_STOCK" : "OK",
-    };
-
-    return { item };
-  }
-
-  static async consume(
-    itemId: string,
-    req: InventoryConsumeRequest,
-  ): Promise<{ item: InventoryItemResponse }> {
-    if (req.quantity <= 0) {
-      throw new Error("Quantité de consommation doit être positive");
-    }
-
-    const newQuantity = Math.max(0, 100 - req.quantity);
-    const item: InventoryItemResponse = {
-      id: itemId,
-      name: "Article exemple",
-      unit: "unité",
-      quantity: newQuantity,
-      minThreshold: 5,
-      unitCostFCFA: 500,
-      totalValueFCFA: newQuantity * 500,
+      totalValueFCFA: newTotalValue,
+      minThreshold: item.minThreshold,
       status:
         newQuantity === 0
-          ? "OUT_OF_STOCK"
-          : newQuantity <= 5
-            ? "LOW_STOCK"
-            : "OK",
+          ? 'OUT_OF_STOCK'
+          : newQuantity <= item.minThreshold
+            ? 'LOW_STOCK'
+            : 'OK',
     };
 
-    return { item };
+    this.storage.set(itemId, updatedItem);
+    return { item: updatedItem };
   }
 
-  static async setThreshold(
-    itemId: string,
-    req: InventoryThresholdRequest,
-  ): Promise<{ item: InventoryItemResponse }> {
-    if (req.minThreshold < 0) {
-      throw new Error("Seuil minimum ne peut pas être négatif");
+  async consume(itemId: string, req: InventoryConsumeRequest): Promise<{ item: InventoryItemResponse }> {
+    if (req.quantity <= 0) {
+      throw new Error('Quantité de consommation doit être positive');
     }
 
-    const item: InventoryItemResponse = {
-      id: itemId,
-      name: "Article exemple",
-      unit: "unité",
-      quantity: 100,
-      minThreshold: req.minThreshold,
-      unitCostFCFA: 500,
-      totalValueFCFA: 100 * 500,
-      status: 100 <= req.minThreshold ? "LOW_STOCK" : "OK",
+    const item = this.storage.get(itemId);
+    if (!item) throw new Error('Article non trouvé');
+
+    const newQuantity = Math.max(0, item.quantity - req.quantity);
+    const newTotalValue = newQuantity * (item.unitCostFCFA ?? 0);
+
+    const updatedItem: InventoryItemResponse = {
+      ...item,
+      quantity: newQuantity,
+      totalValueFCFA: newQuantity * (item.unitCostFCFA ?? 0),
+      minThreshold: item.minThreshold,
+      status:
+        newQuantity === 0
+          ? 'OUT_OF_STOCK'
+          : newQuantity <= item.minThreshold
+            ? 'LOW_STOCK'
+            : 'OK',
     };
 
-    return { item };
+    this.storage.set(itemId, updatedItem);
+    return { item: updatedItem };
   }
 
-  static async delete(itemId: string): Promise<{ success: boolean }> {
+  async setThreshold(itemId: string, req: InventoryThresholdRequest): Promise<{ item: InventoryItemResponse }> {
+    if (req.minThreshold < 0) {
+      throw new Error('Seuil minimum ne peut pas être négatif');
+    }
+
+    const item = this.storage.get(itemId);
+    if (!item) throw new Error('Article non trouvé');
+
+    const updatedItem: InventoryItemResponse = {
+      ...item,
+      minThreshold: req.minThreshold,
+      status:
+        item.quantity <= req.minThreshold ? 'LOW_STOCK' : 'OK',
+    };
+
+    this.storage.set(itemId, updatedItem);
+    return { item: updatedItem };
+  }
+
+  async delete(itemId: string): Promise<{ success: boolean }> {
+    this.storage.delete(itemId);
     return { success: true };
   }
 
-  static async list(): Promise<{ items: InventoryItemResponse[] }> {
-    const items: InventoryItemResponse[] = [
-      {
-        id: InventoryService.generateItemId(),
-        name: "Savon lavage",
-        unit: "L",
-        quantity: 45,
-        minThreshold: 10,
-        unitCostFCFA: 2500,
-        totalValueFCFA: 45 * 2500,
-        status: "OK",
-      },
-      {
-        id: InventoryService.generateItemId(),
-        name: "Chiffon microfibre",
-        unit: "pièce",
-        quantity: 8,
-        minThreshold: 10,
-        unitCostFCFA: 500,
-        totalValueFCFA: 8 * 500,
-        status: "LOW_STOCK",
-      },
-      {
-        id: InventoryService.generateItemId(),
-        name: "Cire protection",
-        unit: "pot",
-        quantity: 0,
-        minThreshold: 5,
-        unitCostFCFA: 5000,
-        totalValueFCFA: 0,
-        status: "OUT_OF_STOCK",
-      },
-    ];
-
-    return { items };
+  async list(): Promise<{ items: InventoryItemResponse[] }> {
+    return { items: Array.from(this.storage.values()) };
   }
 }

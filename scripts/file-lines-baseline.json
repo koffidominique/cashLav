@@ -31,9 +31,10 @@
   "src/hooks/useStockAlerts.ts": 268,
   "src/index.css": 471,
   "src/lib/api.ts": 1491,
-  "src/lib/auth.ts": 371,
+  "src/lib/auth.ts": 376,
   "src/lib/motion.ts": 260,
   "src/lib/offlineCashQueue.ts": 369,
   "src/lib/receiptExport.ts": 810,
-  "src/types/erp.ts": 762
+  "src/stores/useAuthStore.ts": 233,
+  "src/types/erp.ts": 774
 }

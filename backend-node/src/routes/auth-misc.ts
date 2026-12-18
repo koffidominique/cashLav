@@ -1,0 +1,153 @@
+import type { FastifyInstance } from 'fastify';
+import { AuthService } from '../modules/auth/auth-service.js';
+import { readBearerToken } from '../modules/auth/token-verifier.js';
+
+interface OnboardingBody {
+  companyName?: string;
+  stationName?: string;
+  commune?: string;
+  stationAddress?: string;
+  stationPhone?: string;
+  fullName?: string;
+  pinCode?: string;
+  accessToken?: string;
+  refreshToken?: string;
+}
+
+export function registerAuthMiscRoutes(app: FastifyInstance, authService: AuthService): void {
+  app.post(
+    '/api/v1/auth/onboarding',
+    {
+      schema: {
+        summary: 'Complete onboarding after email confirmation (tenant + first station)',
+        body: {
+          type: 'object',
+          properties: {
+            companyName: { type: 'string' },
+            stationName: { type: 'string' },
+            commune: { type: 'string' },
+            stationAddress: { type: 'string' },
+            stationPhone: { type: 'string' },
+            fullName: { type: 'string' },
+            pinCode: { type: 'string' },
+            accessToken: { type: 'string' },
+            refreshToken: { type: 'string' },
+          },
+          required: ['companyName', 'stationName', 'commune', 'accessToken', 'refreshToken'],
+        },
+        response: {
+          200: {
+            type: 'object',
+            properties: {
+              session: {
+                type: 'object',
+                properties: {
+                  accessToken: { type: 'string' },
+                  refreshToken: { type: 'string' },
+                  expiresAt: { type: 'number' },
+                  email: { type: 'string' },
+                  tenantId: { type: 'string' },
+                  stationId: { type: 'string' },
+                  actorRole: { type: 'string' },
+                },
+              },
+              error: { type: 'string' },
+              code: { type: 'string' },
+              requestId: { type: 'string' },
+            },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const body = (request.body ?? {}) as OnboardingBody;
+      try {
+        const result = await authService.onboarding({
+          companyName: body.companyName ?? '',
+          stationName: body.stationName ?? '',
+          commune: body.commune ?? '',
+          stationAddress: body.stationAddress ?? '',
+          stationPhone: body.stationPhone ?? '',
+          fullName: body.fullName ?? '',
+          pinCode: body.pinCode ?? '',
+          accessToken: body.accessToken ?? '',
+          refreshToken: body.refreshToken ?? '',
+        });
+        return reply.code(200).send(result);
+      } catch (error) {
+        request.log.error({ errorName: error instanceof Error ? error.name : 'UnknownError' }, 'Onboarding failed');
+        return reply.code(200).send({ error: error instanceof Error ? error.message : 'Onboarding failed', requestId: request.id, code: 'ONBOARDING_FAILED' });
+      }
+    },
+  );
+
+  app.post(
+    '/api/v1/auth/recover',
+    {
+      schema: {
+        summary: 'Request a password reset link via Neon Auth email actions',
+        body: { type: 'object', properties: { email: { type: 'string' } }, required: ['email'] },
+        response: { 200: { type: 'object', properties: { message: { type: 'string' } }, required: ['message'] } },
+      },
+    },
+    async (request, reply) => {
+      const body = (request.body ?? {}) as { email?: string };
+      try {
+        const result = await authService.recover(body.email ?? '');
+        return reply.code(200).send(result);
+      } catch (error) {
+        request.log.error({ errorName: error instanceof Error ? error.name : 'UnknownError' }, 'Recover failed');
+        return reply.code(200).send({ error: 'Récupération impossible', requestId: request.id, code: 'RECOVER_FAILED' });
+      }
+    },
+  );
+
+  app.post(
+    '/api/v1/auth/password',
+    {
+      preHandler: app.authenticate,
+      schema: {
+        summary: 'Reset password using a recovery token',
+        security: [{ bearerAuth: [] }],
+        body: { type: 'object', properties: { password: { type: 'string' } }, required: ['password'] },
+        response: {
+          200: { type: 'object', properties: { success: { type: 'boolean' } }, required: ['success'] },
+          401: { type: 'object', properties: { error: { type: 'string' }, requestId: { type: 'string' } }, required: ['error', 'requestId'] },
+          500: { type: 'object', properties: { error: { type: 'string' }, requestId: { type: 'string' } }, required: ['error', 'requestId'] },
+        },
+      },
+    },
+    async (request, reply) => {
+      try {
+        const token = readBearerToken(request.headers.authorization);
+        const body = (request.body ?? {}) as { password?: string };
+        if (!token) return reply.code(401).send({ error: 'Bearer token required', requestId: request.id });
+        await authService.password(token, body.password ?? '');
+        return reply.code(200).send({ success: true });
+      } catch (error) {
+        request.log.error({ errorName: error instanceof Error ? error.name : 'UnknownError' }, 'Password reset failed');
+        return reply.code(200).send({ error: 'Le mot de passe n’a pas pu être modifié', requestId: request.id, code: 'PASSWORD_RESET_FAILED' });
+      }
+    },
+  );
+
+  app.post(
+    '/api/v1/auth/logout',
+    {
+      preHandler: app.authenticate,
+      schema: {
+        summary: 'Log out the current session',
+        security: [{ bearerAuth: [] }],
+        response: {
+          200: { type: 'object', properties: { success: { type: 'boolean' } }, required: ['success'] },
+          401: { type: 'object', properties: { error: { type: 'string' }, requestId: { type: 'string' } }, required: ['error', 'requestId'] },
+        },
+      },
+    },
+    async (request, reply) => {
+      const token = readBearerToken(request.headers.authorization);
+      await authService.logout(token ?? undefined);
+      return reply.code(200).send({ success: true });
+    },
+  );
+}

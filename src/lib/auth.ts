@@ -5,6 +5,7 @@ export interface AuthSession {
   refreshToken: string;
   expiresAt: number;
   email: string;
+  userId: string;
   tenantId: string;
   stationId: string;
   actorRole: UserRole;
@@ -335,6 +336,10 @@ export async function restoreAuth(): Promise<AuthSession | null> {
           : current.expiresAt,
       email:
         typeof verified.email === "string" ? verified.email : current.email,
+      userId:
+        typeof verified.userId === "string"
+          ? verified.userId
+          : current.userId,
       tenantId:
         typeof verified.tenantId === "string"
           ? verified.tenantId
@@ -343,7 +348,7 @@ export async function restoreAuth(): Promise<AuthSession | null> {
         typeof verified.stationId === "string"
           ? verified.stationId
           : current.stationId,
-      actorRole: verified.role as UserRole,
+      actorRole: verified.actorRole as UserRole,
     };
     if (!isAuthSession(session)) {
       clearAuth();

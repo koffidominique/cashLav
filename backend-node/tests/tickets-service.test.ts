@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   TicketsService,
+  hashTicketRequest,
   type TicketRecord,
   type TicketCreationResult,
 } from "../src/modules/tickets/tickets-service-tx.js";
@@ -93,7 +94,7 @@ describe("TicketsService (transactional)", () => {
       if (query.includes("idempotency_keys") && query.includes("INSERT"))
         return [];
       if (query.includes("FROM idempotency_keys")) {
-        return [{ response_status: 201, response_body: replayTicket } as Row];
+        return [{ response_status: 201, response_body: replayTicket, request_hash: hashTicketRequest(baseCommand()) } as Row];
       }
       throw new Error("should not touch tickets on replay: " + query);
     });
@@ -103,7 +104,22 @@ describe("TicketsService (transactional)", () => {
     if (result.ok) expect(result.ticket).toEqual(replayTicket);
   });
 
-   it("fails with 404 mapping when the package does not exist", async () => {
+   it("rejects an idempotency key reused with a different payload", async () => {
+    const db = fakeDb((query) => {
+      if (query.includes("idempotency_keys") && query.includes("INSERT")) return [];
+      if (query.includes("FROM idempotency_keys")) return [];
+      throw new Error("should not touch tickets: " + query);
+    });
+    const service = new TicketsService(db);
+    const result = await service.createTicket(
+      { ...baseCommand(), vehiclePlate: "AB123CD" },
+      "key-1",
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.failure.kind).toBe("conflict");
+  });
+
+  it("fails with 404 mapping when the package does not exist", async () => {
      const db = fakeDb((query, rows) => {
        if (query.includes("idempotency_keys") && query.includes("INSERT")) {
          rows.push({ response_status: 0, response_body: null });

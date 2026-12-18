@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
 import type { Database } from "../../config/database.js";
 
@@ -33,14 +34,29 @@ interface IdempotencyKeyRow {
   response_body: unknown;
 }
 
+function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, entry]) => entry !== undefined)
+    .sort(([a], [b]) => a.localeCompare(b));
+  return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${stableStringify(entry)}`).join(",")}}`;
+}
+
+/** Deterministic fingerprint of a creation command, used for idempotency replay. */
+export function hashTicketRequest(command: CreateTicketCommand): string {
+  return createHash("sha256").update(stableStringify(command)).digest("hex");
+}
+
 /**
  * Transactional ticket creation for the Node backend.
  *
  * Replaces the naive `SELECT COUNT(*)` numbering (race-prone under
  * concurrent device creation) with a row-locked tenant counter, and adds
- * durable PostgreSQL idempotency backed by an `idempotency_keys` table:
- * replaying the same key inside the replay window returns the original
- * response instead of creating a duplicate ticket.
+ * durable PostgreSQL idempotency: replaying the same key with the same
+ * command fingerprint returns the original response, while a key reused with
+ * a different payload is rejected. Package lookup is tenant scoped and the
+ * requested vehicle category must be priced by the package.
  *
  * Failures use explicit discriminated results; nothing is thrown for
  * expected business outcomes so routes can map them to HTTP codes.
@@ -52,13 +68,15 @@ export class TicketsService {
     command: CreateTicketCommand,
     idempotencyKey: string | undefined,
   ): Promise<TicketCreationResult> {
+    const requestHash = idempotencyKey ? hashTicketRequest(command) : undefined;
+
     return this.db.transaction(async (tx) => {
       // Durable idempotency: an existing key replayed within its window
       // returns the stored response without touching the tickets table.
       if (idempotencyKey) {
         const stored = await tx.execute(sql`
           INSERT INTO idempotency_keys (key, tenant_id, request_hash, response_status, response_body)
-          VALUES (${idempotencyKey}, ${command.tenantId}, 'tickets.create', 0, NULL)
+          VALUES (${idempotencyKey}, ${command.tenantId}, ${requestHash}, 0, NULL)
           ON CONFLICT (key) DO NOTHING
           RETURNING response_status, response_body
         `);
@@ -71,12 +89,12 @@ export class TicketsService {
               FROM idempotency_keys
              WHERE key = ${idempotencyKey}
                AND tenant_id = ${command.tenantId}
-               AND request_hash = 'tickets.create'
+               AND request_hash = ${requestHash}
                AND response_status <> 0
                AND created_at > now() - interval '24 hours'
           `);
           const replay = (existing.rows[0] ?? null) as unknown as
-            | IdempotencyRow
+            | IdempotencyKeyRow
             | null;
           if (!replay) {
             return {
@@ -96,7 +114,9 @@ export class TicketsService {
       }
 
       const packagesResult = await tx.execute(sql`
-        SELECT * FROM service_packages WHERE id = ${command.servicePackageId}
+        SELECT * FROM service_packages
+         WHERE id = ${command.servicePackageId}
+           AND tenant_id = ${command.tenantId}
       `);
       const pkg = packagesResult.rows[0] as TicketPackageRow | undefined;
       if (!pkg) {
@@ -105,7 +125,17 @@ export class TicketsService {
           failure: { kind: "not_found", message: "Service package not found" },
         };
       }
-      const basePrice = pkg.prices_fcfa[command.vehicleCategory] || 0;
+      const prices = (pkg.prices_fcfa ?? {}) as Record<string, number>;
+      const basePrice = prices[command.vehicleCategory];
+      if (typeof basePrice !== "number" || !Number.isFinite(basePrice) || basePrice <= 0) {
+        return {
+          ok: false,
+          failure: {
+            kind: "not_found",
+            message: "Cette catégorie de véhicule n’est pas tarifée pour le forfait sélectionné",
+          },
+        };
+      }
 
       // Serialize ticket numbering per tenant: lock the counter row so two
       // concurrent devices get distinct, gap-free (best-effort) numbers.
@@ -152,15 +182,11 @@ export class TicketsService {
              SET response_status = 201,
                  response_body = ${JSON.stringify(ticket)}::jsonb
            WHERE key = ${idempotencyKey}
+             AND request_hash = ${requestHash}
         `);
       }
 
       return { ok: true, ticket };
     });
   }
-}
-
-interface IdempotencyRow {
-  response_status: number;
-  response_body: unknown;
 }
