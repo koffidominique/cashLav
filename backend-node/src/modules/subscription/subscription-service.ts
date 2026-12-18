@@ -1,115 +1,40 @@
-import type { Database } from '../../config/database.js';
+import {
+  DEFAULT_SUBSCRIPTION_PLANS,
+  type CancelSubscriptionRequest,
+  type CreateSubscriptionRequest,
+  type CreateSupportTicketRequest,
+  type Subscription,
+  type SubscriptionPlan,
+  type SupportTicket,
+  type UpdateTicketStatusRequest,
+} from './subscription-types.js';
 
-export interface SubscriptionPlan {
-  id: string;
-  name: string;
-  price: number;
-  features: string[];
-  maxStations: number;
-  maxWashers: number;
-  trialDays?: number;
-}
-
-export interface Subscription {
-  id: string;
-  tenantId: string;
-  planId: string;
-  status: 'active' | 'canceled' | 'past_due' | 'trialing';
-  currentPeriodStart: string;
-  currentPeriodEnd: string;
-  trialStart?: string;
-  trialEnd?: string;
-  cancelAt?: string;
-  canceledAt?: string;
-  createdAt: string;
-  updatedAt?: string;
-  resolvedAt?: string;
-}
-
-export interface CreateSubscriptionRequest {
-  planId: string;
-  trialDays?: number;
-}
-
-export interface CancelSubscriptionRequest {
-  reason?: string;
-}
-
-export interface CreateSupportTicketRequest {
-  subject: string;
-  message: string;
-  priority?: 'low' | 'medium' | 'high';
-}
-
-export interface UpdateTicketStatusRequest {
-  status: 'open' | 'in_progress' | 'closed';
-}
-
-export interface SupportTicket {
-  id: string;
-  tenantId: string;
-  userId: string;
-  subject: string;
-  message: string;
-  priority: 'low' | 'medium' | 'high';
-  status: 'open' | 'in_progress' | 'closed';
-  createdAt: string;
-  updatedAt: string;
-  resolvedAt?: string;
-}
+export type {
+  CancelSubscriptionRequest,
+  CreateSubscriptionRequest,
+  CreateSupportTicketRequest,
+  Subscription,
+  SubscriptionPlan,
+  SupportTicket,
+  UpdateTicketStatusRequest,
+} from './subscription-types.js';
 
 export class SubscriptionService {
-  // In-memory storage (would be database in production)
   private readonly plansStore: Map<string, SubscriptionPlan> = new Map();
   private readonly subscriptionsStore: Map<string, Subscription> = new Map();
   private readonly ticketsStore: Map<string, SupportTicket> = new Map();
 
-  // Generate IDs
   private generateId(prefix: string): string {
     return `${prefix}_${Math.random().toString(36).slice(2, 10)}`;
   }
-
-  // --- Existing subscription plans ---
 
   async listPlans(): Promise<{ plans: SubscriptionPlan[] }> {
     const plans = Array.from(this.plansStore.values());
     if (plans.length > 0) return { plans };
 
-    // Default plans if none stored
-    const defaultPlans: SubscriptionPlan[] = [
-      {
-        id: 'plan_starter',
-        name: 'STARTER',
-        price: 9900,
-        features: [
-          'Jusqu\'à 2 stations',
-          '5 laveurs',
-          'Support email',
-        ],
-        maxStations: 2,
-        maxWashers: 5,
-        trialDays: 14,
-      },
-      {
-        id: 'plan_pro',
-        name: 'PRO',
-        price: 19900,
-        features: [
-          'Jusqu\'à 5 stations',
-          '15 laveurs',
-          'Support prioritaire',
-          'Rapports avancés',
-        ],
-        maxStations: 5,
-        maxWashers: 15,
-        trialDays: 14,
-      },
-    ];
-
-    for (const plan of defaultPlans) {
+    for (const plan of DEFAULT_SUBSCRIPTION_PLANS) {
       this.plansStore.set(plan.id, plan);
     }
-
     return { plans: [...this.plansStore.values()] };
   }
 
@@ -124,7 +49,6 @@ export class SubscriptionService {
     const planId = req.planId ?? 'plan_pro';
     const plans = await this.listPlans();
     const plan = plans.plans.find((p) => p.id === planId);
-
     if (!plan) throw new Error('Plan introuvable');
 
     const trialDays = req.trialDays ?? plan.trialDays ?? 14;
@@ -133,7 +57,6 @@ export class SubscriptionService {
       Date.now() + (trialDays > 0 ? trialDays * 24 * 60 * 60 * 1000 : 30 * 24 * 60 * 60 * 1000),
     ).toISOString();
 
-    // @ts-expect-error - exactOptionalPropertyTypes strict mode issue
     const subscription: Subscription = {
       id: this.generateId('sub'),
       tenantId: 'tenant_1',
@@ -141,10 +64,7 @@ export class SubscriptionService {
       status: trialDays > 0 ? 'trialing' : 'active',
       currentPeriodStart: today,
       currentPeriodEnd: periodEnd,
-      trialStart: trialDays > 0 ? today : undefined,
-      trialEnd: trialDays > 0 ? periodEnd : undefined,
-      cancelAt: undefined,
-      canceledAt: undefined,
+      ...(trialDays > 0 ? { trialStart: today, trialEnd: periodEnd } : {}),
       createdAt: today,
     };
 
@@ -165,8 +85,6 @@ export class SubscriptionService {
     this.subscriptionsStore.set(sub.id, sub);
     return { success: true, subscriptionId: sub.id };
   }
-
-  // --- Support ticket management ---
 
   async createSupportTicket(req: CreateSupportTicketRequest): Promise<{ ticket: SupportTicket; ticketId: string }> {
     const ticketId = this.generateId('ticket');
@@ -204,7 +122,6 @@ export class SubscriptionService {
 
     ticket.status = req.status;
     ticket.updatedAt = new Date().toISOString();
-
     if (req.status === 'closed') {
       ticket.resolvedAt = new Date().toISOString();
     }
@@ -215,17 +132,13 @@ export class SubscriptionService {
 
   async listTicketsByPriority(priority: 'low' | 'medium' | 'high'): Promise<{ tickets: SupportTicket[] }> {
     return {
-      tickets: Array.from(this.ticketsStore.values()).filter(
-        (t) => t.priority === priority,
-      ),
+      tickets: Array.from(this.ticketsStore.values()).filter((t) => t.priority === priority),
     };
   }
 
   async listTicketsByStatus(status: 'open' | 'in_progress' | 'closed'): Promise<{ tickets: SupportTicket[] }> {
     return {
-      tickets: Array.from(this.ticketsStore.values()).filter(
-        (t) => t.status === status,
-      ),
+      tickets: Array.from(this.ticketsStore.values()).filter((t) => t.status === status),
     };
   }
 }

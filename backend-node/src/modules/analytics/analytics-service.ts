@@ -1,68 +1,23 @@
-import { sql } from "drizzle-orm";
 import type { Database as DrizzleDatabase } from "../../config/database.js";
 import { AnalyticsRepository } from "../../repositories/analytics-repository.js";
 import type { ActorMembership } from "../authorization/rbac.js";
+import {
+  queryCategoryMix,
+  queryDailyRevenue,
+  queryStationComparison,
+  queryWasherLeaderboard,
+} from "./analytics-queries.js";
+import {
+  AnalyticsScopeError,
+  type AnalyticsOverviewPayload,
+  type AnalyticsQuery,
+} from "./analytics-types.js";
 
-export interface AnalyticsQuery {
-  tenantId: string;
-  stationId?: string | undefined;
-  stationParam?: string | undefined;
-  period?: string | undefined;
-}
-
-export interface AnalyticsOverviewPayload {
-  scope: "station" | "tenant";
-  period: string;
-  stationId?: string;
-  generatedAt: string;
-  kpis: {
-    generatedRevenueFCFA: number;
-    cashCollectedFCFA: number;
-    refundedFCFA: number;
-    expensesFCFA: number;
-    netCashResultFCFA: number;
-    washerCommissionsFCFA: number;
-    estimatedMarginFCFA: number;
-    paidTicketsCount: number;
-    avgTicketFCFA: number;
-    activeBaysCount: number;
-    totalBaysCount: number;
-    waitingQueueCount: number;
-    readyToPayCount: number;
-    openDrawerTheoreticalFCFA: number | null;
-  };
-  dailyRevenueSeries: Array<{
-    dateISO: string;
-    label: string;
-    grossRevenueFCFA: number;
-    washCount: number;
-    netRevenueFCFA: number;
-  }>;
-  categoryMix: Array<{
-    category: string | null;
-    count: number;
-    revenueFCFA: number;
-    sharePercent: number;
-  }>;
-  washerLeaderboard: Array<{
-    washerId: string;
-    fullName: string;
-    stationName: string;
-    washCount: number;
-    generatedRevenueFCFA: number;
-    commissionsFCFA: number;
-  }>;
-  stationComparison: Array<{
-    stationId: string;
-    stationName: string;
-    commune: string;
-    washCount: number;
-    cashInFCFA: number;
-    totalBays: number;
-    activeBays: number;
-    cashSessionOpen: boolean;
-  }>;
-}
+export {
+  AnalyticsScopeError,
+  type AnalyticsOverviewPayload,
+  type AnalyticsQuery,
+} from "./analytics-types.js";
 
 const PERIOD_DAYS: Record<string, number | undefined> = {
   today: 0,
@@ -71,7 +26,7 @@ const PERIOD_DAYS: Record<string, number | undefined> = {
 };
 
 /**
- * Server-computed authoritative analytics, ported from the Go handler.
+ * Server-computed authoritative analytics.
  * All amounts stay strict FCFA integers; every query is tenant-scoped and,
  * unless OWNER cross-station access is granted, station-scoped too.
  */
@@ -92,7 +47,6 @@ export class AnalyticsService {
     from.setUTCHours(0, 0, 0, 0);
     from.setUTCDate(from.getUTCDate() - days);
 
-    // Cross-station (ALL) is reserved to OWNER/SUPERADMIN, matching Go.
     let stationFilter: string | null = query.stationId ?? null;
     let scope: "station" | "tenant" = "station";
     if (query.stationParam === "ALL") {
@@ -106,28 +60,24 @@ export class AnalyticsService {
     }
 
     const generatedAt = new Date().toISOString();
-    const kpis = await this.computeKpis(query.tenantId, stationFilter, from);
-    const dailyRevenueSeries = await this.computeDailyRevenue(
+    const kpis = await this.repository.collectKpis(
       query.tenantId,
       stationFilter,
       from,
     );
-    const categoryMix = await this.computeCategoryMix(
-      query.tenantId,
-      stationFilter,
-      from,
-      kpis.generatedRevenueFCFA,
-    );
-    const washerLeaderboard = await this.computeWashers(
-      query.tenantId,
-      stationFilter,
-      from,
-    );
-    const stationComparison = await this.computeStations(
-      query.tenantId,
-      stationFilter,
-      from,
-    );
+    const [dailyRevenueSeries, categoryMix, washerLeaderboard, stationComparison] =
+      await Promise.all([
+        queryDailyRevenue(this.db, query.tenantId, stationFilter, from),
+        queryCategoryMix(
+          this.db,
+          query.tenantId,
+          stationFilter,
+          from,
+          kpis.generatedRevenueFCFA,
+        ),
+        queryWasherLeaderboard(this.db, query.tenantId, stationFilter, from),
+        queryStationComparison(this.db, query.tenantId, stationFilter, from),
+      ]);
 
     return {
       scope,
@@ -141,161 +91,4 @@ export class AnalyticsService {
       stationComparison,
     };
   }
-
-  private async computeKpis(
-    tenantId: string,
-    stationFilter: string | null,
-    from: Date,
-  ): Promise<AnalyticsOverviewPayload["kpis"]> {
-    return this.repository.collectKpis(tenantId, stationFilter, from);
-  }
-
-  private async computeDailyRevenue(
-    tenantId: string,
-    stationFilter: string | null,
-    from: Date,
-  ): Promise<AnalyticsOverviewPayload["dailyRevenueSeries"]> {
-    const rows = await this.db.execute(sql`
-      SELECT to_char(d.day, 'YYYY-MM-DD') AS date_iso,
-             COALESCE(SUM(t.total_fcfa), 0) AS gross,
-             COUNT(t.id) AS wash_count
-        FROM generate_series(${from.toISOString()}::date, CURRENT_DATE, '1 day') AS d(day)
-        LEFT JOIN wash_tickets t
-               ON t.tenant_id = ${tenantId}
-AND t.status >= d.day
-               AND t.created_at < d.day + interval '1 day'
-               AND t.status NOT IN ('ANNULE', 'CANCELLED')
-              ${stationFilter ? sql`AND t.station_id = ${stationFilter}` : sql``}
-       GROUP BY d.day
-       ORDER BY d.day
-    `);
-    return rows.rows.map((row) => {
-      const record = row as Record<string, unknown>;
-      const dateISO = String(record.date_iso);
-      return {
-        dateISO,
-        label: formatDayLabel(dateISO),
-        grossRevenueFCFA: toInt(record.gross),
-        washCount: toInt(record.wash_count),
-        netRevenueFCFA: toInt(record.gross),
-      };
-    });
-  }
-
-  private async computeCategoryMix(
-    tenantId: string,
-    stationFilter: string | null,
-    from: Date,
-    totalRevenue: number,
-  ): Promise<AnalyticsOverviewPayload["categoryMix"]> {
-    const rows = await this.db.execute(sql`
-      SELECT t.category, COUNT(*) AS count, COALESCE(SUM(t.total_fcfa), 0) AS revenue
-        FROM wash_tickets t
-       WHERE t.tenant_id = ${tenantId}
-         AND t.created_at >= ${from.toISOString()}
-         AND t.status NOT IN ('ANNULE', 'CANCELLED')
-         ${stationFilter ? sql`AND t.station_id = ${stationFilter}` : sql``}
-       GROUP BY t.category
-       ORDER BY 3 DESC
-    `);
-    return rows.rows.map((row) => {
-      const record = row as Record<string, unknown>;
-      const revenue = toInt(record.revenue);
-      return {
-        category:
-          record.category === null || record.category === undefined
-            ? null
-            : String(record.category),
-        count: toInt(record.count),
-        revenueFCFA: revenue,
-        sharePercent: totalRevenue > 0 ? (revenue / totalRevenue) * 100 : 0,
-      };
-    });
-  }
-
-  private async computeWashers(
-    tenantId: string,
-    stationFilter: string | null,
-    from: Date,
-  ): Promise<AnalyticsOverviewPayload["washerLeaderboard"]> {
-    const rows = await this.db.execute(sql`
-      SELECT COALESCE(t.washer_id::text, '') AS washer_id,
-             COALESCE(w.full_name, '—') AS full_name,
-             COALESCE(st.name, '') AS station_name,
-             COUNT(*) AS wash_count,
-             COALESCE(SUM(t.total_fcfa), 0) AS revenue,
-             COALESCE(SUM(t.washer_commission_fcfa), 0) AS commissions
-        FROM wash_tickets t
-        LEFT JOIN washers w ON w.id = t.washer_id
-        LEFT JOIN stations st ON st.id = t.station_id AND t.washer_id IS NOT NULL
-       WHERE t.tenant_id = ${tenantId}
-         AND t.created_at >= ${from.toISOString()}
-         AND t.status NOT IN ('ANNULE', 'CANCELLED')
-         ${stationFilter ? sql`AND t.station_id = ${stationFilter}` : sql``}
-       GROUP BY 1, 2, 3
-      HAVING COUNT(*) > 0
-       ORDER BY 5 DESC
-       LIMIT 10
-    `);
-    return rows.rows.map((row) => {
-      const record = row as Record<string, unknown>;
-      return {
-        washerId: String(record.washer_id ?? ""),
-        fullName: String(record.full_name ?? "—"),
-        stationName: String(record.station_name ?? ""),
-        washCount: toInt(record.wash_count),
-        generatedRevenueFCFA: toInt(record.revenue),
-        commissionsFCFA: toInt(record.commissions),
-      };
-    });
-  }
-
-  private async computeStations(
-    tenantId: string,
-    stationFilter: string | null,
-    from: Date,
-  ): Promise<AnalyticsOverviewPayload["stationComparison"]> {
-    const rows = await this.db.execute(sql`
-      SELECT st.id::text AS station_id,
-             st.name AS station_name,
-             COALESCE(st.address, '') AS commune,
-             COUNT(t.id) FILTER (WHERE t.status NOT IN ('ANNULE', 'CANCELLED')) AS wash_count,
-             COALESCE(SUM(t.total_fcfa) FILTER (WHERE t.status NOT IN ('ANNULE', 'CANCELLED')), 0) AS cash_in,
-             COUNT(b.id) AS total_bays,
-             COUNT(b.id) FILTER (WHERE LOWER(b.status) IN ('occupee', 'occupied')) AS active_bays,
-             EXISTS(SELECT 1 FROM cash_sessions cs WHERE cs.station_id = st.id AND LOWER(cs.status) IN ('ouverte', 'open')) AS cash_session_open
-        FROM stations st
-        LEFT JOIN wash_tickets t ON t.station_id = st.id AND t.tenant_id = ${tenantId} AND t.created_at >= ${from.toISOString()}
-        LEFT JOIN wash_bays b ON b.station_id = st.id
-       WHERE st.tenant_id = ${tenantId}
-         ${stationFilter ? sql`AND st.id = ${stationFilter}` : sql``}
-       GROUP BY st.id, st.name, st.address
-       ORDER BY st.name
-    `);
-    return rows.rows.map((row) => {
-      const record = row as Record<string, unknown>;
-      return {
-        stationId: String(record.station_id),
-        stationName: String(record.station_name),
-        commune: String(record.commune ?? ""),
-        washCount: toInt(record.wash_count),
-        cashInFCFA: toInt(record.cash_in),
-        totalBays: toInt(record.total_bays),
-        activeBays: toInt(record.active_bays),
-        cashSessionOpen: record.cash_session_open === true,
-      };
-    });
-  }
-}
-
-export class AnalyticsScopeError extends Error {}
-
-function toInt(value: unknown): number {
-  const parsed = Number(value ?? 0);
-  return Number.isFinite(parsed) ? Math.trunc(parsed) : 0;
-}
-
-function formatDayLabel(dateISO: string): string {
-  const [, month, day] = dateISO.split("-");
-  return month && day ? `${day}/${month}` : dateISO;
 }

@@ -1,45 +1,18 @@
 import type { AppConfig } from '../../config/env.js';
+import {
+  NeonAuthClientError,
+  parseNeonJsonResponse,
+  type NeonAuthConfig,
+  type NeonAuthTokens,
+  type NeonAuthUser,
+} from './neon-auth-types.js';
 
-export interface NeonAuthTokens {
-  access_token: string;
-  refresh_token: string;
-  expires_in: number;
-  email: string;
-}
-
-export interface NeonAuthUser {
-  id: string;
-  email: string;
-  full_name?: string;
-}
-
-export interface NeonAuthConfig {
-  configured: boolean;
-  emailActionsReady: boolean;
-  signupReady: boolean;
-}
-
-export class NeonAuthClientError extends Error {
-  readonly status: number;
-
-  constructor(message: string, status: number) {
-    super(message);
-    this.name = 'NeonAuthClientError';
-    this.status = status;
-  }
-}
-
-async function parseJsonResponse(response: Response): Promise<unknown> {
-  const contentType = response.headers.get('content-type') ?? '';
-  if (!contentType.includes('json')) {
-    const text = await response.text().catch(() => '');
-    throw new NeonAuthClientError(
-      text || `Neon Auth responded with status ${response.status}`,
-      response.status,
-    );
-  }
-  return response.json().catch(() => null);
-}
+export {
+  NeonAuthClientError,
+  type NeonAuthConfig,
+  type NeonAuthTokens,
+  type NeonAuthUser,
+} from './neon-auth-types.js';
 
 /**
  * Minimal REST client for the Neon Auth provider API.
@@ -72,7 +45,7 @@ export class NeonAuthClient {
       fetchInit.body = JSON.stringify(options.body);
     }
     const response = await fetch(url, fetchInit);
-    const data = await parseJsonResponse(response);
+    const data = await parseNeonJsonResponse(response);
     if (!response.ok) {
       const message =
         data && typeof data === 'object' && 'message' in data
@@ -82,6 +55,7 @@ export class NeonAuthClient {
     }
     return data;
   }
+
   async health(): Promise<NeonAuthConfig> {
     const data = (await this.request('/v1/config', { method: 'GET' })) as
       | Record<string, unknown>

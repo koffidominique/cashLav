@@ -39,4 +39,12 @@ describe('barre latérale desktop', () => {
     const nav = screen.getByRole('navigation', { name: 'Navigation principale' });
     expect(within(nav).queryByTitle('2 stock(s) critique(s)')).toBeNull();
   });
+
+  it('anime le badge de stock critique avec une pulsation subtile lorsque des alertes sont actives', () => {
+    setup('TENANT_ADMIN', true, true);
+    const nav = screen.getByRole('navigation', { name: 'Navigation principale' });
+    const badge = within(nav).getByTitle('2 stock(s) critique(s)');
+    expect(badge.textContent).toContain('2');
+    expect(badge.getAttribute('data-critical-pulse')).toBe('on');
+  });
 });

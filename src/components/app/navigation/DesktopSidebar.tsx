@@ -1,10 +1,10 @@
 import React from 'react';
-import { motion } from 'framer-motion';
+import { motion, useReducedMotion } from 'framer-motion';
 import { AlertTriangle, LogOut, MapPin, Moon, Sun } from 'lucide-react';
 import { PWAInstallButton } from '../../PWAInstallButton.tsx';
 import { LiveIcon } from '../../LiveIcon.tsx';
 import { appLogoOf, appNameOf } from '../../../lib/branding.ts';
-import { SPRING_SNAPPY } from '../../../lib/motion.ts';
+import { EASE_IN_OUT_SINE, SPRING_SNAPPY } from '../../../lib/motion.ts';
 import type { SessionContext } from '../../../lib/api.ts';
 import type { WorkspaceSnapshot } from '../../../types/erp.ts';
 import type { NAV_ITEMS, NavTab } from './navItems.ts';
@@ -27,6 +27,8 @@ interface Props {
 export function DesktopSidebar({ workspace, sessionCtx, visibleNavItems, activeTab,
   criticalStockCount, isOnline, isDark, onNewStation, onStationSwitch,
   onNavigate, onLogout, onToggleDark }: Props) {
+  const reducedMotion = useReducedMotion();
+
   return (
         <aside className="hidden lg:flex lg:w-68 lg:flex-col lg:fixed lg:inset-y-0 bg-white dark:bg-[#101622] border-r border-slate-200 dark:border-white/[0.10] shadow-[10px_0_32px_-12px_rgba(2,6,23,0.12)] dark:shadow-[14px_0_40px_-10px_rgba(0,0,0,0.75)] px-4 py-5 justify-between overflow-y-auto z-20">
           <div className="space-y-5">
@@ -128,10 +130,31 @@ export function DesktopSidebar({ workspace, sessionCtx, visibleNavItems, activeT
                       <span className="truncate">{item.label}</span>
                     </span>
                     {invAlertCount > 0 && (
-                      <span
+                      <motion.span
                         title={`${invAlertCount} stock(s) critique(s)`}
-                        className="relative z-10 inline-flex items-center gap-1 text-xs font-mono tabular-nums font-bold text-rose-500 shrink-0"
+                        data-critical-pulse={reducedMotion ? 'off' : 'on'}
+                        initial={reducedMotion ? false : { scale: 0.9, opacity: 0.85 }}
+                        animate={
+                          reducedMotion
+                            ? { scale: 1, opacity: 1 }
+                            : {
+                                scale: [1, 1.06, 1],
+                                opacity: [1, 0.84, 1],
+                              }
+                        }
+                        transition={
+                          reducedMotion
+                            ? undefined
+                            : { duration: 2.2, repeat: Infinity, ease: EASE_IN_OUT_SINE }
+                        }
+                        className="relative z-10 inline-flex items-center gap-1 rounded-md bg-rose-500/12 border border-rose-500/30 px-1.5 py-0.5 text-xs font-mono tabular-nums font-bold text-rose-500 shrink-0 shadow-[0_0_12px_-4px_rgba(244,63,94,0.45)]"
                       >
+                        <span className="relative flex h-1.5 w-1.5 shrink-0" aria-hidden="true">
+                          {!reducedMotion && (
+                            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-400 opacity-75" />
+                          )}
+                          <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-rose-500" />
+                        </span>
                         <LiveIcon
                           icon={AlertTriangle}
                           className="w-3.5 h-3.5"
@@ -139,7 +162,7 @@ export function DesktopSidebar({ workspace, sessionCtx, visibleNavItems, activeT
                           hoverable={false}
                         />
                         <span>{invAlertCount}</span>
-                      </span>
+                      </motion.span>
                     )}
                   </motion.button>
                 );

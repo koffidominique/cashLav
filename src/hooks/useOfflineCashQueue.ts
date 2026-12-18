@@ -35,14 +35,14 @@ export function useOfflineCashQueue(
     return list;
   }, [session]);
 
-  const syncNow = useCallback(async () => {
+  const syncNow = useCallback(async (force = true) => {
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       return { synced: 0, conflicts: 0, remaining: items.filter((i) => i.status === 'PENDING').length };
     }
     setSyncing(true);
     try {
       if (!session) return { synced: 0, conflicts: 0, remaining: items.filter((i) => i.status === 'PENDING' || i.status === 'SYNCING').length };
-      const res = await syncOfflineCashQueue(session, (ws) => callbackRef.current?.(ws));
+      const res = await syncOfflineCashQueue(session, (ws) => callbackRef.current?.(ws), { force });
       if (res.synced > 0 || res.conflicts > 0) {
         setLastSyncResult({
           synced: res.synced,

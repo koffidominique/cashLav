@@ -8,53 +8,22 @@ import {
 } from '../lib/api.ts';
 import { useDataStore } from './useDataStore.ts';
 import { bootstrapAuth } from './authBootstrap.ts';
-import { UserRole } from '../types/erp.ts';
+import type { UserRole } from '../types/erp.ts';
+import {
+  INITIAL_SESSION_CTX,
+  INITIAL_VERIFIED_IDENTITY,
+  type NavTab,
+  type VerifiedIdentity,
+} from '../features/auth/types/storeTypes.ts';
 
 export type { AuthSession, SessionContext };
 
-type NavTab =
-  | 'dashboard'
-  | 'bays'
-  | 'cash'
-  | 'washers'
-  | 'planning'
-  | 'inventory'
-  | 'clients'
-  | 'settings'
-  | 'superadmin';
-
 export function useAuthStore() {
-  const [sessionCtx, setSessionCtx] = useState<SessionContext>({
-    tenantId: '',
-    stationId: '',
-    actorRole: 'TENANT_ADMIN',
-    actorEmail: '',
-  });
-  const [verifiedIdentity, setVerifiedIdentity] = useState<{
-    userId: string;
-    tenantId: string;
-    stationId: string;
-    role: UserRole;
-    verifiedEmail: string;
-    isEmailVerified: boolean;
-  }>({
-    userId: '',
-    tenantId: '',
-    stationId: '',
-    role: 'TENANT_ADMIN',
-    verifiedEmail: '',
-    isEmailVerified: false,
-  });
+  const [sessionCtx, setSessionCtx] = useState<SessionContext>(INITIAL_SESSION_CTX);
+  const [verifiedIdentity, setVerifiedIdentity] = useState<VerifiedIdentity>(INITIAL_VERIFIED_IDENTITY);
   const {
-    workspace,
-    setWorkspace,
-    workspaceLoading,
-    setWorkspaceLoading,
-    workspaceLoadError,
-    setWorkspaceLoadError,
-    analytics,
-    setAnalytics,
-    stockAlerts,
+    workspace, setWorkspace, workspaceLoading, setWorkspaceLoading,
+    workspaceLoadError, setWorkspaceLoadError, analytics, setAnalytics, stockAlerts,
   } = useDataStore();
   const [period, setPeriod] = useState<'today' | '7d' | '30d'>('7d');
   const [scope, setScope] = useState<'station' | 'ALL'>('ALL');
@@ -110,7 +79,7 @@ export function useAuthStore() {
       .catch(() => {
         if (mounted)
           setAuthConfigError(
-            'Le service d\'authentification est indisponible. R\'essayez plus tard.',
+            "Le service d'authentification est indisponible. Réessayez plus tard.",
           );
       })
       .finally(() => {
@@ -195,39 +164,11 @@ export function useAuthStore() {
   }, [authReady, authSession, sessionCtx, scope, period, refreshData]);
 
   return {
-    sessionCtx,
-    setSessionCtx,
-    workspace,
-    setWorkspace,
-    workspaceLoading,
-    setWorkspaceLoading,
-    workspaceLoadError,
-    setWorkspaceLoadError,
-    analytics,
-    setAnalytics,
-    stockAlerts,
-    period,
-    setPeriod,
-    scope,
-    setScope,
-    activeTab,
-    setActiveTab,
-    errorMsg,
-    setErrorMsg,
-    authConfigured,
-    setAuthConfigured,
-    authEmailActionsReady,
-    authSignupReady,
-    authConfigError,
-    authReady,
-    setAuthReady,
-    authSession,
-    setAuthSession,
-    applyAuthSession,
-    refreshData,
-    space,
-    setSpace,
-    verifiedIdentity,
-    setVerifiedIdentity,
+    sessionCtx, setSessionCtx, workspace, setWorkspace, workspaceLoading, setWorkspaceLoading,
+    workspaceLoadError, setWorkspaceLoadError, analytics, setAnalytics, stockAlerts,
+    period, setPeriod, scope, setScope, activeTab, setActiveTab, errorMsg, setErrorMsg,
+    authConfigured, setAuthConfigured, authEmailActionsReady, authSignupReady,
+    authConfigError, authReady, setAuthReady, authSession, setAuthSession,
+    applyAuthSession, refreshData, space, setSpace, verifiedIdentity, setVerifiedIdentity,
   };
 }

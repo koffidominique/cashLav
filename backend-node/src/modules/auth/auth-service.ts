@@ -1,35 +1,27 @@
-import type { TokenVerifier, AuthenticatedIdentity } from './token-verifier.js';
-import type { MembershipResolver, ActiveMembership } from './membership-repository.js';
+import type { TokenVerifier } from './token-verifier.js';
+import type { MembershipResolver } from './membership-repository.js';
 import { NeonAuthClient } from './neon-auth-client.js';
+import type {
+  AuthConfigResponse,
+  AuthSessionResponse,
+  LoginRequest,
+  OnboardingRequest,
+  RefreshRequest,
+  SignupRequest,
+} from './auth-types.js';
+import {
+  resolveBestEffortSession,
+  verifyAndRequireMembership,
+} from './session-resolver.js';
 
-export interface AuthConfigResponse { configured: boolean; emailActionsReady: boolean; signupReady: boolean; }
-
-export interface LoginRequest { email: string; password: string; }
-
-export interface SignupRequest { email: string; password: string; fullName: string; }
-
-export interface RefreshRequest { refreshToken: string; }
-
-export interface OnboardingRequest {
-  companyName: string;
-  stationName: string;
-  commune: string;
-  stationAddress: string;
-  stationPhone: string;
-  fullName: string;
-  pinCode: string;
-  accessToken: string;
-  refreshToken: string;
-}
-
-export interface AuthSessionResponse { accessToken: string; refreshToken: string; expiresAt: number; email: string; tenantId: string; stationId: string; actorRole: string; }
-
-const DEFAULT_TENANT_ID = '00000000-0000-0000-0000-000000000000';
-const DEFAULT_STATION_ID = '00000000-0000-0000-0000-000000000000';
-
-function nowPlusSeconds(seconds: number): number {
-  return Math.floor(Date.now() / 1000) + seconds;
-}
+export type {
+  AuthConfigResponse,
+  AuthSessionResponse,
+  LoginRequest,
+  OnboardingRequest,
+  RefreshRequest,
+  SignupRequest,
+} from './auth-types.js';
 
 /**
  * AuthService delegates identity operations to Neon Auth and resolves ERP
@@ -46,29 +38,13 @@ export class AuthService {
   ) {}
 
   async getSession(accessToken: string): Promise<{ session: AuthSessionResponse }> {
-    let identity: AuthenticatedIdentity;
-    try {
-      identity = await this.tokenVerifier.verify(accessToken);
-    } catch {
-      throw new Error('Session token could not be verified');
-    }
-
-    const active = await this.memberships.listActiveMemberships(identity.subject);
-    if (active.length === 0) {
-      throw new Error('No active ERP membership');
-    }
-
-    const membership = active[0]!;
-    const session: AuthSessionResponse = {
+    const session = await verifyAndRequireMembership(
+      this.tokenVerifier,
+      this.memberships,
       accessToken,
-      refreshToken: '',
-      expiresAt: Math.floor(Date.now() / 1000) + 24 * 60 * 60,
-      email: identity.email ?? '',
-      tenantId: membership.tenantId,
-      stationId: membership.stationIds[0] ?? '',
-      actorRole: membership.role,
-    };
-
+      '',
+      'Session token could not be verified',
+    );
     return { session };
   }
 
@@ -81,49 +57,11 @@ export class AuthService {
     };
   }
 
-  private async resolveSession(
-    accessToken: string,
-    refreshToken: string,
-    expiresIn: number,
-    email: string,
-  ): Promise<AuthSessionResponse> {
-    let identity: AuthenticatedIdentity;
-    try {
-      identity = await this.tokenVerifier.verify(accessToken);
-    } catch {
-      throw new Error('Session token could not be verified');
-    }
-
-    let tenantId = DEFAULT_TENANT_ID;
-    let stationId = DEFAULT_STATION_ID;
-    let actorRole = 'CASHIER';
-
-    try {
-      const active = await this.memberships.listActiveMemberships(identity.subject);
-      const membership = active[0];
-      if (membership) {
-        tenantId = membership.tenantId;
-        stationId = membership.stationIds[0] ?? DEFAULT_STATION_ID;
-        actorRole = membership.role;
-      }
-    } catch {
-      // Membership lookup is best-effort for session construction; keep defaults.
-    }
-
-    return {
-      accessToken,
-      refreshToken,
-      expiresAt: nowPlusSeconds(expiresIn),
-      email: identity.email ?? email,
-      tenantId,
-      stationId,
-      actorRole,
-    };
-  }
-
   async login(req: LoginRequest): Promise<{ session: AuthSessionResponse }> {
     const tokens = await this.neonAuth.login(req.email, req.password);
-    const session = await this.resolveSession(
+    const session = await resolveBestEffortSession(
+      this.tokenVerifier,
+      this.memberships,
       tokens.access_token,
       tokens.refresh_token,
       tokens.expires_in,
@@ -140,7 +78,9 @@ export class AuthService {
     const result = await this.neonAuth.signup(req.email, req.password, req.fullName);
 
     if (result.tokens) {
-      const session = await this.resolveSession(
+      await resolveBestEffortSession(
+        this.tokenVerifier,
+        this.memberships,
         result.tokens.access_token,
         result.tokens.refresh_token,
         result.tokens.expires_in,
@@ -162,7 +102,9 @@ export class AuthService {
 
   async refresh(req: RefreshRequest): Promise<{ session: AuthSessionResponse }> {
     const tokens = await this.neonAuth.refresh(req.refreshToken);
-    const session = await this.resolveSession(
+    const session = await resolveBestEffortSession(
+      this.tokenVerifier,
+      this.memberships,
       tokens.access_token,
       tokens.refresh_token,
       tokens.expires_in,
@@ -172,29 +114,13 @@ export class AuthService {
   }
 
   async onboarding(req: OnboardingRequest): Promise<{ session: AuthSessionResponse }> {
-    let identity: AuthenticatedIdentity;
-    try {
-      identity = await this.tokenVerifier.verify(req.accessToken);
-    } catch {
-      throw new Error('Onboarding access token could not be verified');
-    }
-
-    const active = await this.memberships.listActiveMemberships(identity.subject);
-    if (active.length === 0) {
-      throw new Error('No active ERP membership');
-    }
-
-    const membership = active[0]!;
-    const session: AuthSessionResponse = {
-      accessToken: req.accessToken,
-      refreshToken: req.refreshToken,
-      expiresAt: Math.floor(Date.now() / 1000) + 24 * 60 * 60,
-      email: identity.email ?? '',
-      tenantId: membership.tenantId,
-      stationId: membership.stationIds[0] ?? '',
-      actorRole: membership.role,
-    };
-
+    const session = await verifyAndRequireMembership(
+      this.tokenVerifier,
+      this.memberships,
+      req.accessToken,
+      req.refreshToken,
+      'Onboarding access token could not be verified',
+    );
     return { session };
   }
 

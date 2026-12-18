@@ -122,14 +122,16 @@ export default defineConfig(({mode}) => {
     },
     server: {
       host: '0.0.0.0',
-      allowedHosts: ['.e2b.app', 'localhost'],
+      port: 3000,
+      allowedHosts: true,
       hmr: process.env.DISABLE_HMR !== 'true',
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
       proxy: apiProxy,
     },
     preview: {
       host: '0.0.0.0',
-      allowedHosts: ['.e2b.app', 'localhost'],
+      port: 3000,
+      allowedHosts: true,
       proxy: apiProxy,
     },
   };
