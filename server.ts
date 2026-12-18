@@ -10,6 +10,9 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 async function startServer(): Promise<void> {
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('Le serveur Express en mémoire est réservé au développement. Utilisez le backend Fastify en production.');
+  }
   const app = express();
   const httpServer = http.createServer(app);
   const port = Number(process.env.PORT) || 3000;

@@ -143,7 +143,6 @@ export function authorize(
   if (
     actor.role === "OWNER" &&
     scope.stationId &&
-    actor.stationIds.length > 0 &&
     !actor.stationIds.includes(scope.stationId)
   ) {
     return { allowed: false, reason: "STATION_MISMATCH" };

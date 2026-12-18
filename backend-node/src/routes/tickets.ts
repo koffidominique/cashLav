@@ -47,9 +47,7 @@ export function registerTicketsRoutes(app: FastifyInstance, container: Container
 
       if (
         stationId &&
-        stationId !== scoped.stationId &&
-        scoped.membership.role !== 'OWNER' &&
-        scoped.membership.role !== 'SUPERADMIN'
+        stationId !== scoped.stationId
       ) {
         return reply.code(403).send({
           error: 'Station scope mismatch',
@@ -102,6 +100,8 @@ export function registerTicketsRoutes(app: FastifyInstance, container: Container
       };
       if (body.vehiclePlate !== undefined) command.vehiclePlate = body.vehiclePlate;
       if (body.clientName !== undefined) command.clientName = body.clientName;
+      if (body.clientPhone !== undefined) command.clientPhone = body.clientPhone;
+      if (body.washBayId !== undefined) command.washBayId = body.washBayId;
 
       const idempotencyKey = request.headers['idempotency-key'];
       const key = typeof idempotencyKey === 'string' && idempotencyKey.length > 0 ? idempotencyKey : undefined;
@@ -112,7 +112,7 @@ export function registerTicketsRoutes(app: FastifyInstance, container: Container
         if (result.failure.kind === 'conflict') {
           return reply.code(409).send({
             error: result.failure.message,
-            code: 'IDEMPOTENCY_CONFLICT',
+            code: result.failure.code ?? 'IDEMPOTENCY_CONFLICT',
             requestId: request.id,
           });
         }

@@ -9,3 +9,6 @@ coverage/
 
 .data/
 .neon
+
+# Données runtime locales (PostgreSQL jetable, certificats/TLS e2e)
+.cache/

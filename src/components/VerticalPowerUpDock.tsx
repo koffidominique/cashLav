@@ -75,6 +75,8 @@ export const VerticalPowerUpDock: React.FC<VerticalPowerUpDockProps> = ({
     ]
   );
 
+  if (workspace.access?.redacted.length) return null;
+
   return (
     <>
       {/* Desktop & Tablet Vertical Power-Up Rail */}

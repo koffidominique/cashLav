@@ -1,5 +1,8 @@
 import type { Database } from './config/database.js';
 import type { AppConfig } from './config/env.js';
+import { TicketTransitionService } from './modules/tickets/ticket-transition.js';
+import { WorkspaceService } from './modules/workspace/workspace-service.js';
+import { OnboardingProvisioner } from './modules/auth/onboarding-provisioner.js';
 import { AuthService } from './modules/auth/auth-service.js';
 import type { MembershipResolver } from './modules/auth/membership-repository.js';
 import type { NeonAuthClient } from './modules/auth/neon-auth-client.js';
@@ -26,9 +29,12 @@ export interface AppDependencies {
 }
 
 export interface Container {
+  readonly ticketTransitionService: TicketTransitionService | null;
+  readonly workspaceService: WorkspaceService | null;
   readonly authService: AuthService;
   readonly memberships: MembershipResolver;
   readonly databaseAvailable: boolean;
+  readonly db: Database | null;
   readonly ticketsWritesEnabled: boolean;
   readonly analyticsService: AnalyticsService | null;
   readonly ticketsReadService: TicketsReadService | null;
@@ -45,16 +51,19 @@ export interface Container {
 export function buildContainer(dependencies: AppDependencies): Container {
   const db = dependencies.database.db ?? null;
 
-  const base: Omit<Container, 'analyticsService' | 'ticketsReadService' | 'ticketsWriteService' | 'stationsRepository' | 'cashService'> = {
-    authService: new AuthService(dependencies.neonAuthClient, dependencies.tokenVerifier, dependencies.memberships),
+  const base: Omit<Container, 'analyticsService' | 'ticketsReadService' | 'ticketsWriteService' | 'stationsRepository' | 'cashService' | 'workspaceService' | 'ticketTransitionService'> = {
+    authService: new AuthService(dependencies.neonAuthClient, dependencies.tokenVerifier, dependencies.memberships, db ? new OnboardingProvisioner(db) : null),
     memberships: dependencies.memberships,
     databaseAvailable: db !== null,
+    db,
     ticketsWritesEnabled: dependencies.ticketsWritesEnabled ?? false,
   };
 
   if (!db) {
     return {
       ...base,
+      workspaceService: null,
+      ticketTransitionService: null,
       analyticsService: null,
       ticketsReadService: null,
       ticketsWriteService: null,
@@ -65,6 +74,8 @@ export function buildContainer(dependencies: AppDependencies): Container {
 
   return {
     ...base,
+    workspaceService: new WorkspaceService(db),
+    ticketTransitionService: new TicketTransitionService(db),
     analyticsService: new AnalyticsService(db, new AnalyticsRepository(db)),
     ticketsReadService: new TicketsReadService(new TicketsRepository(db)),
     ticketsWriteService: new TicketsWriteService(db),

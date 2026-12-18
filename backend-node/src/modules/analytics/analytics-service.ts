@@ -47,7 +47,7 @@ export class AnalyticsService {
     from.setUTCHours(0, 0, 0, 0);
     from.setUTCDate(from.getUTCDate() - days);
 
-    let stationFilter: string | null = query.stationId ?? null;
+    let stationFilter: readonly string[] = query.stationId ? [query.stationId] : actor.stationIds;
     let scope: "station" | "tenant" = "station";
     if (query.stationParam === "ALL") {
       if (actor.role !== "OWNER" && actor.role !== "SUPERADMIN") {
@@ -56,7 +56,7 @@ export class AnalyticsService {
         );
       }
       scope = "tenant";
-      stationFilter = null;
+      stationFilter = actor.stationIds;
     }
 
     const generatedAt = new Date().toISOString();
@@ -82,7 +82,7 @@ export class AnalyticsService {
     return {
       scope,
       period,
-      ...(stationFilter ? { stationId: stationFilter } : {}),
+      ...(scope === "station" && query.stationId ? { stationId: query.stationId } : {}),
       generatedAt,
       kpis,
       dailyRevenueSeries,

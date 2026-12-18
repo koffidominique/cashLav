@@ -1,3 +1,4 @@
+import { withCashWorkspace } from './cash-workspace.js';
 import type { FastifyInstance } from 'fastify';
 import type { Container } from '../container.js';
 import type {
@@ -19,6 +20,7 @@ import {
   operatorName,
   parseBody,
   scopeMismatch,
+  requireCashStation,
   sendCashError,
   type ScopedRequest,
 } from './cash-support.js';
@@ -27,7 +29,7 @@ export function registerCashMutationRoutes(app: FastifyInstance, container: Cont
   const service = () => container.cashService;
 
   app.post(`${prefix}/open`, {
-    preHandler: [app.authenticate, requireScope, requirePermission(container.memberships, 'cash.open')],
+    preHandler: [app.authenticate, requireScope, requireCashStation, requirePermission(container.memberships, 'cash.open')],
   }, async (request, reply) => {
     const scoped = request as unknown as ScopedRequest;
     const body = parseBody(cashOpenSchema, request.body, request, reply);
@@ -43,14 +45,14 @@ export function registerCashMutationRoutes(app: FastifyInstance, container: Cont
       idempotencyKey: idempotencyKey(request),
     };
     try {
-      return reply.code(200).send(await service()!.open(command));
+      return reply.code(200).send(await withCashWorkspace(container, scoped, await service()!.open(command)));
     } catch (error) {
       return sendCashError(reply, error, request.id);
     }
   });
 
   app.post(`${prefix}/payments`, {
-    preHandler: [app.authenticate, requireScope, requirePermission(container.memberships, 'cash.collect')],
+    preHandler: [app.authenticate, requireScope, requireCashStation, requirePermission(container.memberships, 'cash.collect')],
   }, async (request, reply) => {
     const scoped = request as unknown as ScopedRequest;
     const body = parseBody(cashPaymentSchema, request.body, request, reply);
@@ -67,14 +69,14 @@ export function registerCashMutationRoutes(app: FastifyInstance, container: Cont
       idempotencyKey: idempotencyKey(request),
     };
     try {
-      return reply.code(200).send(await service()!.payment(command));
+      return reply.code(200).send(await withCashWorkspace(container, scoped, await service()!.payment(command)));
     } catch (error) {
       return sendCashError(reply, error, request.id);
     }
   });
 
   app.post(`${prefix}/refunds`, {
-    preHandler: [app.authenticate, requireScope, requirePermission(container.memberships, 'cash.refund')],
+    preHandler: [app.authenticate, requireScope, requireCashStation, requirePermission(container.memberships, 'cash.refund')],
   }, async (request, reply) => {
     const scoped = request as unknown as ScopedRequest;
     const body = parseBody(cashRefundSchema, request.body, request, reply);
@@ -92,14 +94,14 @@ export function registerCashMutationRoutes(app: FastifyInstance, container: Cont
       idempotencyKey: idempotencyKey(request),
     };
     try {
-      return reply.code(200).send(await service()!.refund(command));
+      return reply.code(200).send(await withCashWorkspace(container, scoped, await service()!.refund(command)));
     } catch (error) {
       return sendCashError(reply, error, request.id);
     }
   });
 
   app.post(`${prefix}/expenses`, {
-    preHandler: [app.authenticate, requireScope, requirePermission(container.memberships, 'cash.expense.create')],
+    preHandler: [app.authenticate, requireScope, requireCashStation, requirePermission(container.memberships, 'cash.expense.create')],
   }, async (request, reply) => {
     const scoped = request as unknown as ScopedRequest;
     const body = parseBody(cashExpenseSchema, request.body, request, reply);
@@ -118,7 +120,7 @@ export function registerCashMutationRoutes(app: FastifyInstance, container: Cont
       idempotencyKey: idempotencyKey(request),
     };
     try {
-      return reply.code(200).send(await service()!.expense(command));
+      return reply.code(200).send(await withCashWorkspace(container, scoped, await service()!.expense(command)));
     } catch (error) {
       return sendCashError(reply, error, request.id);
     }

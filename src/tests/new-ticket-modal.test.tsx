@@ -47,6 +47,18 @@ describe('NewTicketModal : contrats compatibles', () => {
     expect(onSubmit.mock.calls[1][1]).toBe(onSubmit.mock.calls[0][1]);
   });
 
+  it('ne propose pas les laveurs occupés et exige une baie pour les affecter', async () => {
+    const mixed = { ...workspace, washers: [...workspace.washers, { id: 'busy', fullName: 'Occupé', status: 'EN_POSTE' }] } as WorkspaceSnapshot;
+    const submit = vi.fn();
+    render(<NewTicketModal workspace={mixed} onSubmit={submit} onClose={vi.fn()} />);
+    expect(screen.queryByRole('option', { name: /Occupé/ })).toBeNull();
+    fireEvent.change(screen.getByPlaceholderText('Ex: AA-482-CI'), { target: { value: 'AB-123-CI' } });
+    fireEvent.change(screen.getByDisplayValue(/Baie A/), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: /ajouter à la file/i }));
+    expect(await screen.findByText('Choisissez une baie avant d’affecter un laveur.')).toBeTruthy();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
   it('préserve le contrat rapide et transmet le contexte à son API', async () => {
     vi.mocked(createWashTicket).mockResolvedValue(workspace);
     const onSuccess = vi.fn();

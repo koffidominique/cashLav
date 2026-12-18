@@ -5,7 +5,7 @@ import { formatDayLabel, toInt, type AnalyticsOverviewPayload } from "./analytic
 export async function queryDailyRevenue(
   db: DrizzleDatabase,
   tenantId: string,
-  stationFilter: string | null,
+  stationFilter: readonly string[],
   from: Date,
 ): Promise<AnalyticsOverviewPayload["dailyRevenueSeries"]> {
   const rows = await db.execute(sql`
@@ -18,7 +18,7 @@ export async function queryDailyRevenue(
             AND t.created_at >= d.day
             AND t.created_at < d.day + interval '1 day'
             AND t.status NOT IN ('ANNULE', 'CANCELLED')
-            ${stationFilter ? sql`AND t.station_id = ${stationFilter}` : sql``}
+            ${stationFilter.length ? sql`AND t.station_id IN (${sql.join(stationFilter.map(id => sql`${id}`), sql`, `)})` : sql`AND FALSE`}
      GROUP BY d.day
      ORDER BY d.day
   `);
@@ -38,7 +38,7 @@ export async function queryDailyRevenue(
 export async function queryCategoryMix(
   db: DrizzleDatabase,
   tenantId: string,
-  stationFilter: string | null,
+  stationFilter: readonly string[],
   from: Date,
   totalRevenue: number,
 ): Promise<AnalyticsOverviewPayload["categoryMix"]> {
@@ -48,7 +48,7 @@ export async function queryCategoryMix(
      WHERE t.tenant_id = ${tenantId}
        AND t.created_at >= ${from.toISOString()}
        AND t.status NOT IN ('ANNULE', 'CANCELLED')
-       ${stationFilter ? sql`AND t.station_id = ${stationFilter}` : sql``}
+       ${stationFilter.length ? sql`AND t.station_id IN (${sql.join(stationFilter.map(id => sql`${id}`), sql`, `)})` : sql`AND FALSE`}
      GROUP BY t.category
      ORDER BY 3 DESC
   `);
@@ -70,7 +70,7 @@ export async function queryCategoryMix(
 export async function queryWasherLeaderboard(
   db: DrizzleDatabase,
   tenantId: string,
-  stationFilter: string | null,
+  stationFilter: readonly string[],
   from: Date,
 ): Promise<AnalyticsOverviewPayload["washerLeaderboard"]> {
   const rows = await db.execute(sql`
@@ -86,7 +86,7 @@ export async function queryWasherLeaderboard(
      WHERE t.tenant_id = ${tenantId}
        AND t.created_at >= ${from.toISOString()}
        AND t.status NOT IN ('ANNULE', 'CANCELLED')
-       ${stationFilter ? sql`AND t.station_id = ${stationFilter}` : sql``}
+       ${stationFilter.length ? sql`AND t.station_id IN (${sql.join(stationFilter.map(id => sql`${id}`), sql`, `)})` : sql`AND FALSE`}
      GROUP BY 1, 2, 3
     HAVING COUNT(*) > 0
      ORDER BY 5 DESC
@@ -108,23 +108,22 @@ export async function queryWasherLeaderboard(
 export async function queryStationComparison(
   db: DrizzleDatabase,
   tenantId: string,
-  stationFilter: string | null,
+  stationFilter: readonly string[],
   from: Date,
 ): Promise<AnalyticsOverviewPayload["stationComparison"]> {
   const rows = await db.execute(sql`
     SELECT st.id::text AS station_id,
            st.name AS station_name,
            COALESCE(st.address, '') AS commune,
-           COUNT(t.id) FILTER (WHERE t.status NOT IN ('ANNULE', 'CANCELLED')) AS wash_count,
+           COUNT(DISTINCT t.id) FILTER (WHERE t.status NOT IN ('ANNULE', 'CANCELLED')) AS wash_count,
            COALESCE(SUM(t.total_fcfa) FILTER (WHERE t.status NOT IN ('ANNULE', 'CANCELLED')), 0) AS cash_in,
-           COUNT(b.id) AS total_bays,
-           COUNT(b.id) FILTER (WHERE LOWER(b.status) IN ('occupee', 'occupied')) AS active_bays,
+           (SELECT COUNT(*) FROM wash_bays b WHERE b.station_id = st.id AND b.tenant_id = st.tenant_id) AS total_bays,
+           (SELECT COUNT(*) FROM wash_bays b WHERE b.station_id = st.id AND b.tenant_id = st.tenant_id AND LOWER(b.status) IN ('occupee', 'occupied')) AS active_bays,
            EXISTS(SELECT 1 FROM cash_sessions cs WHERE cs.station_id = st.id AND LOWER(cs.status) IN ('ouverte', 'open')) AS cash_session_open
       FROM stations st
       LEFT JOIN wash_tickets t ON t.station_id = st.id AND t.tenant_id = ${tenantId} AND t.created_at >= ${from.toISOString()}
-      LEFT JOIN wash_bays b ON b.station_id = st.id
      WHERE st.tenant_id = ${tenantId}
-       ${stationFilter ? sql`AND st.id = ${stationFilter}` : sql``}
+       ${stationFilter.length ? sql`AND st.id IN (${sql.join(stationFilter.map(id => sql`${id}`), sql`, `)})` : sql`AND FALSE`}
      GROUP BY st.id, st.name, st.address
      ORDER BY st.name
   `);

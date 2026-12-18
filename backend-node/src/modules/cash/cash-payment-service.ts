@@ -64,6 +64,10 @@ export class CashPaymentService {
             throw new CashError(409, 'TICKET_ALREADY_PAID', 'Ticket déjà payé');
           }
 
+          if (String(ticket.status) !== 'PRET_A_ENCAISSER') {
+            throw new CashError(409, 'TICKET_NOT_READY', 'Ticket non prêt à être encaissé');
+          }
+
           const total = toInt(ticket.total_fcfa);
           const cashReceived = command.cashReceivedFCFA;
           if (cashReceived < total) {
@@ -114,9 +118,26 @@ export class CashPaymentService {
           if (ticket.bay_id) {
             await tx.execute(sql`
               UPDATE wash_bays
-                 SET status = 'available', current_ticket_id = NULL
+                 SET status = 'LIBRE', current_ticket_id = NULL
                WHERE id = ${ticket.bay_id}
                  AND current_ticket_id = ${ticket.id}
+            `);
+          }
+
+          // CRM parity with Express: count the paid visit on the customer row
+          // keyed by license plate; a missing row is a no-op, never a create.
+          if (ticket.license_plate) {
+            await tx.execute(sql`
+              UPDATE customers_loyalty
+                 SET wash_count = wash_count + 1,
+                     total_spent_fcfa = total_spent_fcfa + ${total},
+                     last_visit_at = NOW(),
+                     client_name = COALESCE(client_name, ${ticket.client_name ?? null}),
+                     client_phone = COALESCE(client_phone, ${ticket.client_phone ?? null}),
+                     vehicle_model = COALESCE(vehicle_model, ${ticket.vehicle_model ?? null}),
+                     category = COALESCE(category, ${ticket.category ?? null})
+               WHERE tenant_id = ${command.tenantId}
+                 AND UPPER(license_plate) = UPPER(${String(ticket.license_plate)})
             `);
           }
 

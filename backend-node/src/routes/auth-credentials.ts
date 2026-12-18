@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { AuthService } from '../modules/auth/auth-service.js';
+import { NeonAuthClientError } from '../modules/auth/neon-auth-client.js';
 
 interface SessionBody {
   email?: string;
@@ -15,7 +16,7 @@ export function registerAuthCredentialRoutes(app: FastifyInstance, authService: 
       schema: {
         summary: 'Authenticate with email and password via Neon Auth',
         body: { type: 'object', properties: { email: { type: 'string' }, password: { type: 'string' } }, required: ['email', 'password'] },
-        response: { 200: { type: 'object', properties: { session: { type: 'object' } }, required: ['session'] } },
+        response: { default: { type: 'object', additionalProperties: true }, 200: { type: 'object', properties: { session: { type: 'object' } }, required: ['session'] } },
       },
     },
     async (request, reply) => {
@@ -25,7 +26,9 @@ export function registerAuthCredentialRoutes(app: FastifyInstance, authService: 
         return reply.code(200).send(result);
       } catch (error) {
         request.log.error({ errorName: error instanceof Error ? error.name : 'UnknownError' }, 'Login failed');
-        return reply.code(200).send({ error: error instanceof Error ? error.message : 'Login failed', requestId: request.id, code: 'LOGIN_FAILED' });
+        const denied = error instanceof NeonAuthClientError && error.status >= 400 && error.status < 500;
+        const noMembership = error instanceof Error && error.message === 'No active ERP membership';
+        return reply.code(noMembership ? 403 : denied ? 401 : 503).send({ error: noMembership ? 'Aucune adhésion active' : denied ? 'Identifiants invalides' : 'Service d’authentification indisponible', requestId: request.id, code: noMembership ? 'NO_ACTIVE_MEMBERSHIP' : 'LOGIN_FAILED' });
       }
     },
   );
@@ -36,7 +39,7 @@ export function registerAuthCredentialRoutes(app: FastifyInstance, authService: 
       schema: {
         summary: 'Create a new Neon Auth user account',
         body: { type: 'object', properties: { email: { type: 'string' }, password: { type: 'string' }, fullName: { type: 'string' } }, required: ['email', 'password', 'fullName'] },
-        response: { 200: { type: 'object', properties: { message: { type: 'string' }, pendingEmailConfirmation: { type: 'boolean' } }, required: ['message', 'pendingEmailConfirmation'] } },
+        response: { default: { type: 'object', additionalProperties: true }, 200: { type: 'object', properties: { message: { type: 'string' }, pendingEmailConfirmation: { type: 'boolean' }, accessToken: { type: 'string' }, refreshToken: { type: 'string' } }, required: ['message', 'pendingEmailConfirmation'] } },
       },
     },
     async (request, reply) => {
@@ -46,7 +49,8 @@ export function registerAuthCredentialRoutes(app: FastifyInstance, authService: 
         return reply.code(200).send(result);
       } catch (error) {
         request.log.error({ errorName: error instanceof Error ? error.name : 'UnknownError' }, 'Signup failed');
-        return reply.code(200).send({ error: error instanceof Error ? error.message : 'Signup failed', requestId: request.id, code: 'SIGNUP_FAILED' });
+        const invalid = error instanceof NeonAuthClientError && error.status >= 400 && error.status < 500;
+        return reply.code(invalid ? 400 : 503).send({ error: invalid ? 'Inscription refusée' : 'Service d’authentification indisponible', requestId: request.id, code: 'SIGNUP_FAILED' });
       }
     },
   );
@@ -57,7 +61,7 @@ export function registerAuthCredentialRoutes(app: FastifyInstance, authService: 
       schema: {
         summary: 'Refresh an expired access token using the refresh token',
         body: { type: 'object', properties: { refreshToken: { type: 'string' } }, required: ['refreshToken'] },
-        response: { 200: { type: 'object', properties: { session: { type: 'object' } }, required: ['session'] } },
+        response: { default: { type: 'object', additionalProperties: true }, 200: { type: 'object', properties: { session: { type: 'object' } }, required: ['session'] } },
       },
     },
     async (request, reply) => {
@@ -67,7 +71,9 @@ export function registerAuthCredentialRoutes(app: FastifyInstance, authService: 
         return reply.code(200).send(result);
       } catch (error) {
         request.log.error({ errorName: error instanceof Error ? error.name : 'UnknownError' }, 'Refresh failed');
-        return reply.code(200).send({ error: error instanceof Error ? error.message : 'Refresh failed', requestId: request.id, code: 'REFRESH_FAILED' });
+        const denied = error instanceof NeonAuthClientError && error.status >= 400 && error.status < 500;
+        const noMembership = error instanceof Error && error.message === 'No active ERP membership';
+        return reply.code(noMembership ? 403 : denied ? 401 : 503).send({ error: noMembership ? 'Aucune adhésion active' : denied ? 'Session invalide' : 'Service d’authentification indisponible', requestId: request.id, code: noMembership ? 'NO_ACTIVE_MEMBERSHIP' : 'REFRESH_FAILED' });
       }
     },
   );

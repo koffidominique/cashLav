@@ -106,7 +106,8 @@ export function registerSettingsAndRbacRoutes(router: Router, ctx: ErpRuntimeCon
 
   router.put('/app/sms/config', (req, res) => {
     const s = ctx.resolveSessionFromRequest(req);
-    const cfg = ctx.buildWorkspace(s.tenantId, s.stationId).smsConfig;
+    const cfg = state.smsConfigs.find((c) => c.tenantId === s.tenantId);
+    if (!cfg) { res.status(503).json({ error: 'Passerelle SMS absente pour ce tenant.' }); return; }
     const body = req.body as Partial<SmsGatewayConfig>;
     if (typeof body.enabled === 'boolean') cfg.enabled = body.enabled;
     if (body.provider) cfg.provider = body.provider as SmsGatewayProvider;

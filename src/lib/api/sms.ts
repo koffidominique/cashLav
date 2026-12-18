@@ -1,4 +1,5 @@
-import { request, setCachedWorkspace } from "./core.ts";
+import { request } from "./core.ts";
+import { resolveOrderWorkspace } from "./orderWorkspace.ts";
 import type { SessionContext, WorkspaceSnapshot, SmsGatewayProvider, SmsMessageLog } from "../../types/erp.ts";
 
 export async function updateSmsGatewayConfig(
@@ -12,7 +13,7 @@ export async function updateSmsGatewayConfig(
     simulateFailureRatePercent?: number;
   },
 ): Promise<WorkspaceSnapshot> {
-  const res = await request<{ workspace: WorkspaceSnapshot }>(
+  const res = await request<{ workspace: WorkspaceSnapshot; workspaceRefreshRequired?: boolean }>(
     "/api/v1/app/sms/config",
     ctx,
     {
@@ -21,8 +22,7 @@ export async function updateSmsGatewayConfig(
       requireOnline: true,
     },
   );
-  setCachedWorkspace(ctx.tenantId, ctx.stationId, res.workspace);
-  return res.workspace;
+  return resolveOrderWorkspace(ctx, res);
 }
 
 export async function sendSmsNotification(
@@ -37,12 +37,12 @@ export async function sendSmsNotification(
 ): Promise<{ workspace: WorkspaceSnapshot; smsLog: SmsMessageLog }> {
   const res = await request<{
     workspace: WorkspaceSnapshot;
+    workspaceRefreshRequired?: boolean;
     smsLog: SmsMessageLog;
   }>("/api/v1/app/sms/send", ctx, {
     method: "POST",
     body: payload,
     requireOnline: true,
   });
-  setCachedWorkspace(ctx.tenantId, ctx.stationId, res.workspace);
-  return res;
+  return { ...res, workspace: await resolveOrderWorkspace(ctx, res) };
 }

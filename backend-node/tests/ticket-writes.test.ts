@@ -29,8 +29,10 @@ function sqlText(query: { queryChunks?: unknown[] }): string {
 function fakeTransactionalDb(options: { packageRow?: Row; replayRow?: Row } = {}) {
   let counter = 0;
   let idempotencyInserts = 0;
+  let idempotencyDeletes = 0;
   const execute = async (query: { queryChunks?: unknown[] }) => {
     const text = sqlText(query);
+    if (text.includes('DELETE FROM idempotency_keys')) { idempotencyDeletes += 1; return { rows: [] }; }
     if (text.includes('INSERT INTO idempotency_keys')) {
       idempotencyInserts += 1;
       return { rows: idempotencyInserts === 1 ? [{ response_status: 0, response_body: null }] : [] };
@@ -53,6 +55,7 @@ function fakeTransactionalDb(options: { packageRow?: Row; replayRow?: Row } = {}
     transaction: async <T>(fn: (tx: { execute: typeof execute }) => Promise<T>) => fn(tx),
     execute,
     idempotencyInserts: () => idempotencyInserts,
+    idempotencyDeletes: () => idempotencyDeletes,
   };
 }
 
@@ -147,11 +150,12 @@ describe('ticket writes behind the explicit flag', () => {
       const response = await app.inject({
         method: 'POST',
         url: '/api/v1/tickets',
-        headers,
+        headers: { ...headers, 'idempotency-key': 'missing-key' },
         payload: { stationId: 'station-a', vehicleCategory: 'VOITURE', servicePackageId: 'missing' },
       });
       expect(response.statusCode).toBe(404);
       expect(response.json().code).toBe('TICKET_NOT_FOUND');
+      expect(db.idempotencyDeletes()).toBe(1);
     } finally {
       await app.close();
     }

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { canonicalRole, type CanonicalRole, type Permission } from '../authorization/rbac.js';
+import { canonicalRole, PERMISSIONS, type CanonicalRole, type Permission } from '../authorization/rbac.js';
 
 const subjectSchema = z.string().uuid();
 
@@ -30,15 +30,7 @@ interface LegacyMembershipRow extends Record<string, unknown> {
   current_role: string;
 }
 
-const knownPermissions = new Set<string>([
-  'dashboard.view', 'tickets.view', 'tickets.create', 'tickets.update', 'tickets.cancel',
-  'customers.view', 'customers.create', 'customers.update', 'vehicles.view', 'vehicles.manage',
-  'services.view', 'services.manage', 'cash.view', 'cash.open', 'cash.collect', 'cash.refund',
-  'cash.expense.create', 'cash.close', 'inventory.view', 'inventory.create', 'inventory.update',
-  'washers.view', 'washers.manage', 'planning.view', 'planning.manage', 'analytics.view',
-  'members.view', 'members.manage', 'permissions.view', 'permissions.manage', 'settings.view',
-  'settings.manage', 'subscriptions.view', 'subscriptions.manage', 'superadmin.manage',
-]);
+const knownPermissions = new Set<string>(PERMISSIONS);
 
 /**
  * Reads the pre-existing ERP membership/RBAC records referenced throughout
@@ -85,9 +77,9 @@ export class PostgresMembershipRepository implements MembershipResolver {
          FROM stations s
         WHERE s.tenant_id = $1::uuid
           AND s.is_active = TRUE
-          AND ($2::uuid IS NULL OR s.id = $2::uuid OR s.id = ANY($3::uuid[]))
+          AND ($4::boolean OR s.id = $2::uuid OR s.id = ANY($3::uuid[]))
         ORDER BY s.id`,
-      [row.tenant_id, role === 'OWNER' && !row.station_id && (row.station_ids?.length ?? 0) === 0 ? null : row.station_id, row.station_ids ?? []],
+      [row.tenant_id, row.station_id, row.station_ids ?? [], role === 'OWNER' && !row.station_id && (row.station_ids?.length ?? 0) === 0],
     );
     return rows.flatMap((station) => typeof station.station_id === 'string' ? [station.station_id] : []);
   }

@@ -1,3 +1,4 @@
+import { ZodError } from 'zod';
 import type { FastifyInstance } from 'fastify';
 import { AuthService } from '../modules/auth/auth-service.js';
 import { readBearerToken } from '../modules/auth/token-verifier.js';
@@ -35,7 +36,7 @@ export function registerAuthMiscRoutes(app: FastifyInstance, authService: AuthSe
           },
           required: ['companyName', 'stationName', 'commune', 'accessToken', 'refreshToken'],
         },
-        response: {
+        response: { default: { type: 'object', additionalProperties: true },
           200: {
             type: 'object',
             properties: {
@@ -75,8 +76,14 @@ export function registerAuthMiscRoutes(app: FastifyInstance, authService: AuthSe
         });
         return reply.code(200).send(result);
       } catch (error) {
-        request.log.error({ errorName: error instanceof Error ? error.name : 'UnknownError' }, 'Onboarding failed');
-        return reply.code(200).send({ error: error instanceof Error ? error.message : 'Onboarding failed', requestId: request.id, code: 'ONBOARDING_FAILED' });
+        request.log.error({
+          errorName: error instanceof Error ? error.name : 'UnknownError',
+          detail: error instanceof Error ? error.message : 'unknown',
+        }, 'Onboarding failed');
+        const message = error instanceof Error ? error.message : '';
+        if (message === 'ONBOARDING_POLICY_NOT_CONFIGURED') return reply.code(503).send({ error: 'Politique d’inscription indisponible', code: message, requestId: request.id });
+        const status = error instanceof ZodError || message === 'PIN_UNSUPPORTED' ? 400 : message === 'Onboarding access token could not be verified' ? 401 : message === 'No active ERP membership' ? 403 : 503;
+        return reply.code(status).send({ error: status === 400 ? 'Données invalides ou code PIN non pris en charge' : 'Onboarding impossible', requestId: request.id, code: 'ONBOARDING_FAILED' });
       }
     },
   );
@@ -87,7 +94,7 @@ export function registerAuthMiscRoutes(app: FastifyInstance, authService: AuthSe
       schema: {
         summary: 'Request a password reset link via Neon Auth email actions',
         body: { type: 'object', properties: { email: { type: 'string' } }, required: ['email'] },
-        response: { 200: { type: 'object', properties: { message: { type: 'string' } }, required: ['message'] } },
+        response: { default: { type: 'object', additionalProperties: true }, 200: { type: 'object', properties: { message: { type: 'string' } }, required: ['message'] } },
       },
     },
     async (request, reply) => {
@@ -97,7 +104,7 @@ export function registerAuthMiscRoutes(app: FastifyInstance, authService: AuthSe
         return reply.code(200).send(result);
       } catch (error) {
         request.log.error({ errorName: error instanceof Error ? error.name : 'UnknownError' }, 'Recover failed');
-        return reply.code(200).send({ error: 'Récupération impossible', requestId: request.id, code: 'RECOVER_FAILED' });
+        return reply.code(503).send({ error: 'Récupération impossible', requestId: request.id, code: 'RECOVER_FAILED' });
       }
     },
   );
@@ -110,7 +117,7 @@ export function registerAuthMiscRoutes(app: FastifyInstance, authService: AuthSe
         summary: 'Reset password using a recovery token',
         security: [{ bearerAuth: [] }],
         body: { type: 'object', properties: { password: { type: 'string' } }, required: ['password'] },
-        response: {
+        response: { default: { type: 'object', additionalProperties: true },
           200: { type: 'object', properties: { success: { type: 'boolean' } }, required: ['success'] },
           401: { type: 'object', properties: { error: { type: 'string' }, requestId: { type: 'string' } }, required: ['error', 'requestId'] },
           500: { type: 'object', properties: { error: { type: 'string' }, requestId: { type: 'string' } }, required: ['error', 'requestId'] },
@@ -126,7 +133,7 @@ export function registerAuthMiscRoutes(app: FastifyInstance, authService: AuthSe
         return reply.code(200).send({ success: true });
       } catch (error) {
         request.log.error({ errorName: error instanceof Error ? error.name : 'UnknownError' }, 'Password reset failed');
-        return reply.code(200).send({ error: 'Le mot de passe n’a pas pu être modifié', requestId: request.id, code: 'PASSWORD_RESET_FAILED' });
+        return reply.code(503).send({ error: 'Le mot de passe n’a pas pu être modifié', requestId: request.id, code: 'PASSWORD_RESET_FAILED' });
       }
     },
   );
@@ -138,7 +145,7 @@ export function registerAuthMiscRoutes(app: FastifyInstance, authService: AuthSe
       schema: {
         summary: 'Log out the current session',
         security: [{ bearerAuth: [] }],
-        response: {
+        response: { default: { type: 'object', additionalProperties: true },
           200: { type: 'object', properties: { success: { type: 'boolean' } }, required: ['success'] },
           401: { type: 'object', properties: { error: { type: 'string' }, requestId: { type: 'string' } }, required: ['error', 'requestId'] },
         },

@@ -6,6 +6,7 @@ import { requirePermission, requireScope } from '../plugins/authorization.js';
 interface ScopedRequest {
   id: string;
   tenantId: string;
+  stationId?: string;
   membership: ActiveMembership;
 }
 
@@ -19,6 +20,10 @@ export function registerStationsRoutes(app: FastifyInstance, container: Containe
     async (request, reply) => {
       const scoped = request as unknown as ScopedRequest;
       const stationId = (request.params as { stationId: string }).stationId;
+
+      if (!scoped.stationId || stationId !== scoped.stationId) {
+        return reply.code(403).send({ error: 'Station scope mismatch', code: 'STATION_MISMATCH', requestId: request.id });
+      }
 
       if (!container.databaseAvailable || !container.stationsRepository) {
         return reply.code(503).send({

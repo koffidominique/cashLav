@@ -11,7 +11,7 @@ interface BaysQueueViewProps {
   onNewTicketInBay: (bayId?: string) => void;
   onTransitionStatus: (
     ticketId: string,
-    payload: { status: TicketStatus; bayId?: string; washerId?: string }
+    payload: { status: TicketStatus; bayId?: string; washerId?: string; cancelReason?: string }
   ) => Promise<void>;
   onToggleBayMaintenance: (bayId: string, status: BayStatus) => Promise<void>;
   onOpenCheckout: (ticket: WashTicket) => void;
@@ -54,7 +54,7 @@ export const BaysQueueView: React.FC<BaysQueueViewProps> = ({
 
   const handleTransition = async (
     ticketId: string,
-    payload: { status: TicketStatus; bayId?: string; washerId?: string }
+    payload: { status: TicketStatus; bayId?: string; washerId?: string; cancelReason?: string }
   ) => {
     if (!isOnline) return;
     setBusyId(ticketId);

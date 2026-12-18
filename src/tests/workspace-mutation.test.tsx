@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createWorkspaceMutation } from '../components/app/workspace/createWorkspaceMutation.ts';
 import { fetchAnalyticsOverview, isWorkspaceSnapshot } from '../lib/api.ts';
+import { CashRefreshAfterCommitError } from '../lib/api/cashWorkspace.ts';
 import type { SessionContext } from '../lib/api.ts';
 import type { AnalyticsOverview, WorkspaceSnapshot } from '../types/erp.ts';
 
@@ -10,7 +11,7 @@ const ctx: SessionContext = { tenantId: 't', stationId: 'old', actorRole: 'CASHI
 const ws = { activeStationId: 'new' } as WorkspaceSnapshot;
 
 function setup(scope: 'ALL' | 'station') {
-  const options = { sessionCtx: ctx, scope, period: '7d' as const, setWorkspace: vi.fn(), setAnalytics: vi.fn(), setErrorMsg: vi.fn() };
+  const options = { sessionCtx: ctx, scope, period: '7d' as const, setWorkspace: vi.fn(), setWorkspaceLoadError: vi.fn(), setAnalytics: vi.fn(), setErrorMsg: vi.fn() };
   return { ...options, run: createWorkspaceMutation(options) };
 }
 
@@ -34,6 +35,14 @@ describe('mutation workspace', () => {
     expect(p.setErrorMsg).toHaveBeenCalledWith('Caisse refusée');
     expect(p.setWorkspace).not.toHaveBeenCalled();
     expect(fetchAnalyticsOverview).not.toHaveBeenCalled();
+  });
+
+  it('masque les données périmées après une écriture de caisse confirmée', async () => {
+    const p = setup('station');
+    const err = new CashRefreshAfterCommitError();
+    await expect(p.run(async () => { throw err; })).rejects.toBe(err);
+    expect(p.setWorkspace).toHaveBeenCalledWith(null);
+    expect(p.setWorkspaceLoadError).toHaveBeenCalledWith(expect.stringContaining('enregistrée'));
   });
 
   it('utilise un message générique tout en retransmettant les erreurs non Error', async () => {

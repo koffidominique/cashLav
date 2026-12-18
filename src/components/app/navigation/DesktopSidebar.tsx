@@ -175,7 +175,7 @@ export function DesktopSidebar({ workspace, sessionCtx, visibleNavItems, activeT
               <div className="px-2 text-[11px] text-slate-500 dark:text-slate-400 flex items-center justify-between">
                 <span>Plan {workspace.plan.name}</span>
                 <span className="font-mono">
-                  {workspace.stations.length}/{workspace.plan.entitlements.maxStations} sites
+                  {workspace.access?.stationsComplete === false ? `${workspace.stations.length} site(s) autorisé(s)` : `${workspace.stations.length}/${workspace.plan.entitlements.maxStations} sites`}
                 </span>
               </div>
             )}

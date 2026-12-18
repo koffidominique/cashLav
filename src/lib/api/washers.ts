@@ -1,3 +1,4 @@
+import { resolveOrderWorkspace } from './orderWorkspace.ts';
 import { request, setCachedWorkspace } from "./core.ts";
 import type { SessionContext, WorkspaceSnapshot, BayStatus } from "../../types/erp.ts";
 
@@ -15,8 +16,7 @@ export async function updateBayStatus(
       requireOnline: true,
     },
   );
-  setCachedWorkspace(ctx.tenantId, ctx.stationId, res.workspace);
-  return res.workspace;
+  return resolveOrderWorkspace(ctx, res);
 }
 
 export async function createWasher(

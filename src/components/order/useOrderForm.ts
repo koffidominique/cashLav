@@ -9,7 +9,7 @@ export function useOrderForm({ workspace, defaultBayId, defaultPackageId, onClos
   const isOnline = useOnlineStatus();
   const idempotencyKey = useMemo(() => generateIdempotencyKey('ord'), []);
   const freeBays = workspace.bays.filter((b) => b.status === 'LIBRE');
-  const availableWashers = workspace.washers.filter((w) => w.status !== 'REPOS');
+  const availableWashers = workspace.washers.filter((w) => w.status === 'DISPONIBLE');
 
   const [licensePlate, setLicensePlate] = useState('');
   const [vehicleModel, setVehicleModel] = useState('');
@@ -73,6 +73,10 @@ export function useOrderForm({ workspace, defaultBayId, defaultPackageId, onClos
     }
     if (clientPhone.trim() && clientPhone.trim() !== '+225' && !/^(?:\+?225|00225)?(?:01|05|07)\d{8}$/.test(clientPhone.replace(/[\s().-]/g, ''))) {
       setError('Numéro mobile CI invalide : 10 chiffres, préfixes 01, 05 ou 07.'); return;
+    }
+    if (washerId && !bayId) {
+      setError('Choisissez une baie avant d’affecter un laveur.');
+      return;
     }
     setError('');
     setSubmitting(true);

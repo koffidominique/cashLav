@@ -58,10 +58,9 @@ export function MobileNewTicketFlow({
   const [washerId, setWasherId] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
-
   const step = STEPS[stepIndex];
   const freeBays = workspace.bays.filter((b) => b.status === 'LIBRE');
-  const availableWashers = workspace.washers.filter((w) => w.status !== 'REPOS');
+  const availableWashers = workspace.washers.filter((w) => w.status === 'DISPONIBLE');
   const selectedPackage = workspace.packages.find((p) => p.id === packageId) ?? workspace.packages[0];
   const basePrice = selectedPackage ? selectedPackage.pricesFCFA[category] : 0;
   const optionsPrice = workspace.options
@@ -126,6 +125,7 @@ export function MobileNewTicketFlow({
       setError('Numéro mobile CI invalide : 10 chiffres, préfixes 01, 05 ou 07.');
       return;
     }
+    if (washerId && !bayId) { setError('Choisissez une baie avant d’affecter un laveur.'); return; }
     setError('');
     setSubmitting(true);
     try {
@@ -413,7 +413,7 @@ export function MobileNewTicketFlow({
                   <option value="">Non assigné</option>
                   {availableWashers.map((w) => (
                     <option key={w.id} value={w.id}>
-                      {w.fullName} ({w.status === 'DISPONIBLE' ? 'Disponible' : 'En poste'})
+                      {w.fullName} (Disponible)
                     </option>
                   ))}
                 </select>

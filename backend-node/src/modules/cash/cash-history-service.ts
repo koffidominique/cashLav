@@ -40,7 +40,7 @@ export class CashHistoryService {
       if (query.role === 'CASHIER') {
         throw new CashError(403, 'CROSS_STATION_DENIED', 'La caissier ne peut pas consulter l’ensemble des stations');
       }
-      if (query.role === 'MANAGER' || (query.role === 'OWNER' && query.stationIds.length > 0)) {
+      if (query.role === 'MANAGER' || query.role === 'OWNER') {
         if (query.stationIds.length === 0) {
           throw new CashError(403, 'CROSS_STATION_DENIED', 'Aucune station autorisée');
         }

@@ -41,6 +41,7 @@ export function triggerSms(
   const ws = ctx.buildWorkspace(tenantId, stationId);
   const st = ws.stations.find((s) => s.id === stationId);
   const cfg = ws.smsConfig;
+  if (!cfg) throw new Error('Configuration SMS introuvable pour ce tenant.');
   const clientName = opts.clientName || opts.ticket?.clientName || 'Client';
   const recipientPhone = opts.recipientPhone || opts.ticket?.clientPhone || '+225 07 00 00 00 00';
   const messageBody =

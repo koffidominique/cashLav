@@ -1,7 +1,7 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import { Banknote, ShieldCheck, WifiOff } from 'lucide-react';
-import { type CfaBreakdown, formatBreakdownCompact } from '../../../lib/cfaRounding.ts';
+import { type CFABreakdown, formatBreakdownCompact } from '../../../lib/cfaRounding.ts';
 import { BUTTON_HOVER, BUTTON_TAP } from '../../../lib/motion.ts';
 import { formatFCFA } from '../../../types/erp.ts';
 import type { WasherPayoutAllocation, WasherRowStats } from '../utils/washerPayoutPdf.ts';
@@ -13,7 +13,7 @@ interface WasherPayoutTotals {
   totalCommissions: number;
   totalTips: number;
   drawerDebit: number;
-  aggregatedBreakdown: CfaBreakdown;
+  aggregatedBreakdown: CFABreakdown;
 }
 
 interface WasherPayoutTableProps {

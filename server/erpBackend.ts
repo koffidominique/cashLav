@@ -3,7 +3,6 @@ import express from 'express';
 import type {
   SubscriptionRequest,
   SupportTicket,
-  UserRole,
   WorkspaceSnapshot,
 } from '../src/types/erp.ts';
 import { registerAuthAndSseRoutes } from './erp/authSseRoutes.ts';
@@ -37,28 +36,24 @@ export function createErpRouter(): Router {
     const bearer = typeof authHeader === 'string' && authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
     const tokenRec = bearer ? tokens.get(bearer) : undefined;
     const user = tokenRec ? users.get(tokenRec.userId) : undefined;
+    if (!user) throw new Error('Session non authentifiée');
 
     const headerTenant = typeof req.headers['x-tenant-id'] === 'string' ? req.headers['x-tenant-id'].trim() : '';
     const headerStation = typeof req.headers['x-station-id'] === 'string' ? req.headers['x-station-id'].trim() : '';
     const queryStation = typeof req.query.stationId === 'string' ? req.query.stationId.trim() : '';
 
-    const tenantId =
-      user?.role === 'SUPERADMIN' && headerTenant
-        ? headerTenant
-        : headerTenant && state.tenants.some((t) => t.id === headerTenant)
-          ? headerTenant
-          : user?.tenantId || state.tenants[0]?.id || 'ten_ivoirewash';
+    const tenantId = user.role === 'SUPERADMIN' && headerTenant ? headerTenant : user.tenantId;
 
     const tenantStations = state.stations.filter((s) => s.tenantId === tenantId);
-    const candidateStation = queryStation || headerStation || user?.stationId || '';
+    const candidateStation = queryStation || headerStation || user.stationId || '';
     const activeStation = tenantStations.find((s) => s.id === candidateStation) ?? tenantStations[0];
 
     return {
       tenantId,
       stationId: activeStation?.id ?? '',
-      actorRole: user?.role ?? ((req.headers['x-actor-role'] as UserRole) || 'OWNER'),
-      actorEmail: user?.email ?? (typeof req.headers['x-actor-email'] === 'string' ? req.headers['x-actor-email'] : 'owner@ivoirewash.ci'),
-      userId: user?.id ?? 'usr_owner',
+      actorRole: user.role,
+      actorEmail: user.email,
+      userId: user.id,
     };
   }
 
@@ -125,6 +120,30 @@ export function createErpRouter(): Router {
       if (key) state.idempotencyCache[key] = { endpoint, createdAt: new Date().toISOString(), response };
     },
   };
+
+  // The in-memory ERP is a development demo, not an authorization substitute for Fastify.
+  router.use((req, res, next) => {
+    const path = req.path.toLowerCase().replace(/\/$/, '') || '/';
+    const publicRoutes = new Set([
+      'GET /health', 'GET /auth/config', 'POST /auth/login', 'POST /auth/signup',
+      'POST /auth/onboarding', 'POST /auth/refresh', 'POST /auth/recover',
+    ]);
+    if (publicRoutes.has(`${req.method} ${path}`)) return next();
+    const header = req.headers.authorization;
+    const token = path === '/events' && typeof req.query.access_token === 'string'
+      ? req.query.access_token : typeof header === 'string' && header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+    const record = tokens.get(token);
+    const user = record && record.expiresAt > Date.now() / 1000 ? users.get(record.userId) : undefined;
+    if (!user || user.status !== 'ACTIVE') return res.status(401).json({ error: 'Session expirée ou invalide' });
+    if ((path === '/app/super-admin' || path.startsWith('/app/super-admin/')) && user.role !== 'SUPERADMIN') {
+      return res.status(403).json({ error: 'Accès interdit' });
+    }
+    const tenant = req.headers['x-tenant-id'];
+    if (user.role !== 'SUPERADMIN' && typeof tenant === 'string' && tenant !== user.tenantId) {
+      return res.status(403).json({ error: 'Accès interdit' });
+    }
+    return next();
+  });
 
   registerAuthAndSseRoutes(router, ctx, sseClients);
   registerOperationsRoutes(router, ctx);
