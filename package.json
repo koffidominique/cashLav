@@ -25,7 +25,9 @@
     "typecheck": "npm run lint && npm run typecheck:backend",
     "check:lines": "node scripts/check-file-lines.mjs",
     "test:lines": "node --test scripts/check-file-lines.test.mjs",
-    "test:frontend": "vitest run"
+    "test:frontend": "vitest run",
+    "test:express": "node --import tsx --test scripts/express-security.test.ts",
+    "typecheck:express": "tsc -p tsconfig.express.json"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

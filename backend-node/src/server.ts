@@ -1,4 +1,4 @@
-import type { Pool } from "@neondatabase/serverless";
+import type { Pool } from "pg";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "./app.js";
 import { createDatabase } from "./config/database.js";

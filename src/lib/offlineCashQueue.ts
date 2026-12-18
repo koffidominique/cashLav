@@ -1,4 +1,8 @@
-import { ApiError, recordCashPayment, type SessionContext } from './api.ts';
+import { purgeExpiredOfflineItems } from './offline/purgeExpired.ts';
+export { purgeExpiredOfflineItems } from './offline/purgeExpired.ts';
+import { isNetworkError } from './offline/networkError.ts';
+export { isNetworkError } from './offline/networkError.ts';
+import { recordCashPayment, type SessionContext } from './api.ts';
 import type { WashTicket, WorkspaceSnapshot } from '../types/erp.ts';
 import {
   canSyncOfflineItemForContext,
@@ -7,7 +11,6 @@ import {
   idbDelete,
   idbGetAll,
   idbPut,
-  isExpired,
   isReadyForRetry,
   OFFLINE_QUEUE_EVENT,
   type OfflineCashQueueItem,
@@ -33,16 +36,6 @@ export async function listOfflineCashQueue(
   return all
     .filter((item) => canSyncOfflineItemForContext(item, scope))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-}
-
-export async function purgeExpiredOfflineItems(): Promise<number> {
-  const all = await idbGetAll();
-  const expired = all.filter((item) => isExpired(item));
-  for (const item of expired) {
-    await idbDelete(item.idempotencyKey);
-  }
-  if (expired.length > 0) emitQueueChanged();
-  return expired.length;
 }
 
 export async function enqueueOfflineCashPayment(input: {
@@ -118,13 +111,6 @@ export async function clearSyncedOfflineItems(
     await idbDelete(item.idempotencyKey);
   }
   if (targets.length > 0) emitQueueChanged();
-}
-
-export function isNetworkError(err: unknown): boolean {
-  if (err instanceof ApiError) return err.status >= 500;
-  if (err instanceof TypeError) return true;
-  const msg = err instanceof Error ? err.message : String(err);
-  return /Connexion réseau interrompue|Failed to fetch|NetworkError|Load failed|fetch/i.test(msg);
 }
 
 export async function syncOfflineCashQueue(

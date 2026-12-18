@@ -1,3 +1,5 @@
+import { ClosuresTableHeader } from './ClosuresTableHeader.tsx';
+import { ENTRY_TYPE_LABELS } from '../../../components/cashRegisterContract.ts';
 import React from 'react';
 import { motion } from 'framer-motion';
 import { AlertTriangle, ChevronDown, ChevronUp, Printer } from 'lucide-react';
@@ -6,17 +8,8 @@ import { buildClosureReceiptData, type ReceiptDocumentData } from '../../../lib/
 import {
   formatFCFA,
   type CashClosureHistoryItem,
-  type CashLedgerEntry,
   type WorkspaceSnapshot,
 } from '../../../types/erp.ts';
-
-const ENTRY_TYPE_LABELS: Record<CashLedgerEntry['entryType'], string> = {
-  OPENING_FLOAT: 'Fond initial',
-  PAYMENT_IN: 'Encaissement',
-  EXPENSE_OUT: 'Sortie / Dépense',
-  REFUND_OUT: 'Remboursement',
-  COMPENSATION_ADJUSTMENT: 'Ajustement',
-};
 
 interface CashClosuresTableProps {
   loading: boolean;
@@ -55,19 +48,7 @@ export const CashClosuresTable: React.FC<CashClosuresTableProps> = ({
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="border-b border-slate-100 dark:border-white/[0.08] text-slate-500 dark:text-slate-400">
-                <th className="py-2.5 pr-3 font-medium">Date & Horaires</th>
-                <th className="py-2.5 pr-3 font-medium">Station</th>
-                <th className="py-2.5 pr-3 font-medium">Responsable</th>
-                <th className="py-2.5 pr-3 text-right font-medium">Entrées</th>
-                <th className="py-2.5 pr-3 text-right font-medium">Sorties</th>
-                <th className="py-2.5 pr-3 text-right font-medium">Théorique</th>
-                <th className="py-2.5 pr-3 text-right font-medium">Compté</th>
-                <th className="py-2.5 pr-3 text-right font-medium">Écart</th>
-                <th className="py-2.5 text-right font-medium">Audit & Export</th>
-              </tr>
-            </thead>
+            <ClosuresTableHeader />
             <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
               {items.map((item) => {
                 const s = item.session;

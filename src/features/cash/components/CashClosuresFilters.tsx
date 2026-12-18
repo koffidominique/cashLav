@@ -1,6 +1,7 @@
+import { ClosureDateField } from './ClosureDateField.tsx';
 import React from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Calendar, Download, FileDown, FileSpreadsheet, RotateCcw, Search } from 'lucide-react';
+import { Download, FileDown, FileSpreadsheet, RotateCcw, Search } from 'lucide-react';
 import { BUTTON_HOVER, BUTTON_TAP } from '../../../lib/motion.ts';
 import type { Station } from '../../../types/erp.ts';
 
@@ -118,37 +119,8 @@ export const CashClosuresFilters: React.FC<CashClosuresFiltersProps> = ({
       )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 pt-2 border-t border-slate-100 dark:border-white/[0.06]">
-        <div className="lg:col-span-2">
-          <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
-            Du (date)
-          </label>
-          <div className="relative">
-            <Calendar className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="date"
-              value={dateFrom}
-              onChange={(e) => onChangeDateFrom(e.target.value)}
-              aria-label="Date de début"
-              className="w-full min-h-[40px] rounded-xl bg-slate-50 dark:bg-[#0B0F17] erp-surface-sub pl-8 pr-2.5 text-xs font-mono text-slate-900 dark:text-white"
-            />
-          </div>
-        </div>
-
-        <div className="lg:col-span-2">
-          <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
-            Au (date)
-          </label>
-          <div className="relative">
-            <Calendar className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="date"
-              value={dateTo}
-              onChange={(e) => onChangeDateTo(e.target.value)}
-              aria-label="Date de fin"
-              className="w-full min-h-[40px] rounded-xl bg-slate-50 dark:bg-[#0B0F17] erp-surface-sub pl-8 pr-2.5 text-xs font-mono text-slate-900 dark:text-white"
-            />
-          </div>
-        </div>
+        <ClosureDateField label="Du (date)" ariaLabel="Date de début" value={dateFrom} onChange={onChangeDateFrom} />
+        <ClosureDateField label="Au (date)" ariaLabel="Date de fin" value={dateTo} onChange={onChangeDateTo} />
 
         <div className="lg:col-span-3">
           <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
@@ -160,7 +132,7 @@ export const CashClosuresFilters: React.FC<CashClosuresFiltersProps> = ({
             onChange={(e) => onChangeStation(e.target.value)}
             className="w-full min-h-[40px] rounded-xl bg-slate-50 dark:bg-[#0B0F17] erp-surface-sub px-3 text-xs text-slate-900 dark:text-white disabled:opacity-60"
           >
-            {canMultiStation && <option value="ALL">Toutes les stations ({stations.length})</option>}
+            {canMultiStation && <option value="ALL">Stations autorisées ({stations.length})</option>}
             {stations.map((st) => (
               <option key={st.id} value={st.id}>
                 {st.name} ({st.code})

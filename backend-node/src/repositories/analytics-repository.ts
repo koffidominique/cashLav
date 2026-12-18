@@ -28,12 +28,13 @@ export class AnalyticsRepository {
 
   async collectKpis(
     tenantId: string,
-    stationFilter: string | null,
+    stationFilter: readonly string[],
     from: Date,
   ): Promise<AnalyticsKpis> {
-    const ticketScope = stationFilter ? sql`AND t.station_id = ${stationFilter}` : sql``;
-    const stationScope = stationFilter ? sql`AND cs.station_id = ${stationFilter}` : sql``;
-    const bayScope = stationFilter ? sql`AND b.station_id = ${stationFilter}` : sql``;
+    const ticketScope = stationFilter.length ? sql`AND t.station_id IN (${sql.join(stationFilter.map(id => sql`${id}`), sql`, `)})` : sql`AND FALSE`;
+    const stationScope = stationFilter.length ? sql`AND cs.station_id IN (${sql.join(stationFilter.map(id => sql`${id}`), sql`, `)})` : sql`AND FALSE`;
+    const expenseScope = stationFilter.length ? sql`AND e.station_id IN (${sql.join(stationFilter.map(id => sql`${id}`), sql`, `)})` : sql`AND FALSE`;
+    const bayScope = stationFilter.length ? sql`AND b.station_id IN (${sql.join(stationFilter.map(id => sql`${id}`), sql`, `)})` : sql`AND FALSE`;
 
     const ticketRows = await this.db.execute(sql`
       SELECT COALESCE(SUM(t.total_fcfa), 0) AS gross,
@@ -60,11 +61,11 @@ export class AnalyticsRepository {
     const sessionRow = (sessionRows.rows[0] ?? {}) as Record<string, unknown>;
 
     const expenseRows = await this.db.execute(sql`
-      SELECT COALESCE(SUM(e.amount), 0) AS expenses
+      SELECT COALESCE(SUM(e.amount_fcfa), 0) AS expenses
         FROM cash_expenses e
        WHERE e.tenant_id = ${tenantId}
          AND e.created_at >= ${from.toISOString()}
-         ${stationScope}
+         ${expenseScope}
     `);
     const expenseRow = (expenseRows.rows[0] ?? {}) as Record<string, unknown>;
 

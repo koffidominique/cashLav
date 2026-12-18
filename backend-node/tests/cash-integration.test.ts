@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sql } from 'drizzle-orm';
+import pg from 'pg';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import { buildApp } from '../src/app.js';
 import { createDatabase, type Database } from '../src/config/database.js';
 import type { AppConfig } from '../src/config/env.js';
@@ -34,7 +36,12 @@ describe.skipIf(!enabled)('cash integration', () => {
   beforeAll(async () => {
     process.env.DATABASE_URL = testUrl!;
     config = makeConfig(testUrl!);
-    database = createDatabase(config);
+    if (process.env.CASH_TEST_DRIVER === 'pg') {
+      const pool = new pg.Pool({ connectionString: testUrl });
+      database = { pool, db: drizzle(pool) } as unknown as ReturnType<typeof createDatabase>;
+    } else {
+      database = createDatabase(config);
+    }
     db = database.db;
     service = new CashService(db);
     const route = await seedCashIntegrationTenant(db, seededTenants, seededPackages);
@@ -112,7 +119,7 @@ describe.skipIf(!enabled)('cash integration', () => {
 
     const history = await app.inject({
       method: 'GET',
-      url: '/api/v1/app/cash/closures-history?stationId=' + routeStation + '&dateFrom=2020-01-01&dateTo=2030-01-01',
+      url: '/api/v1/app/cash/closures-history?stationId=' + routeStation + '&dateFrom=2020-01-01&dateTo=9999-12-31',
       headers: authHeaders(routeTenant, routeStation),
     });
     expect(history.statusCode).toBe(200);
@@ -161,10 +168,10 @@ describe.skipIf(!enabled)('cash integration', () => {
     })).rejects.toMatchObject({ statusCode: 409, code: 'CASH_SESSION_CLOSED' });
     const history = await service.history({
       tenantId: ids.tenant, stationId: ids.station, stationIds: [ids.station], role: 'OWNER',
-      dateFrom: '2020-01-01', dateTo: '2030-01-01', onlyVariance: true,
+      dateFrom: '2020-01-01', dateTo: '9999-12-31', onlyVariance: true,
     });
     expect(history.items).toHaveLength(1);
-    expect(history.items[0].varianceFCFA).toBe(1000);
+    expect(history.items[0].session.varianceFCFA).toBe(1000);
   });
 
   it('rejects an idempotency key reused with a different payload', async () => {
@@ -183,12 +190,13 @@ describe.skipIf(!enabled)('cash integration', () => {
 
   it('denies a cross-station request at the route level', async () => {
     const ids = await seedCashIntegrationTenant(db, seededTenants, seededPackages);
+    expect(ids.otherStation).toBeDefined();
     const crossApp = await buildApp({
       config,
       database: { health: { ping: async () => undefined }, db },
-      tokenVerifier,
+      tokenVerifier: stubTokenVerifier,
       memberships: makeResolver(ids.tenant, [ids.station], allCashPermissions),
-      neonAuthClient,
+      neonAuthClient: stubNeonAuthClient,
       logger: false,
     });
     try {

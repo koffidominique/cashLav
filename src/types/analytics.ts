@@ -121,7 +121,11 @@ export interface ERPState {
   idempotencyCache: Record<string, { endpoint: string; createdAt: string; response: unknown }>;
 }
 
+export type WorkspaceDomain = 'tickets' | 'catalog' | 'washers' | 'cash' | 'inventory' | 'planning' | 'sms' | 'customers';
+export interface WorkspaceAccess { version: 1; redacted: WorkspaceDomain[]; stationsComplete: boolean; }
 export interface WorkspaceSnapshot {
+  /** Missing domains have placeholder arrays and must not be interpreted as empty. */
+  access?: WorkspaceAccess;
   tenant: Tenant;
   plan: SubscriptionPlanConfig;
   stations: Station[];
@@ -135,7 +139,7 @@ export interface WorkspaceSnapshot {
   cashLedger: CashLedgerEntry[];
   inventory: InventoryItem[];
   customers: CustomerLoyalty[];
-  smsConfig: SmsGatewayConfig;
+  smsConfig: SmsGatewayConfig | null;
   smsLogs: SmsMessageLog[];
   weeklyShifts: WeeklyShiftAssignment[];
   leaveRequests: StaffLeaveRequest[];

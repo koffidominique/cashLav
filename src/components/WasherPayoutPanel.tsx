@@ -1,12 +1,10 @@
+import { allocateWasherPayouts, calculatePayoutTotals } from '../features/cash/utils/washerPayoutAllocation.ts';
 import React, { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { CheckCircle2, Coins, FileDown } from 'lucide-react';
 import { useOnlineStatus } from '../hooks/useOnlineStatus.ts';
 import { generateIdempotencyKey } from '../lib/api.ts';
 import {
-  aggregateBreakdowns,
-  breakdownFCFA,
-  roundAmountFCFA,
   type RoundingMode,
   type RoundingStepFCFA,
 } from '../lib/cfaRounding.ts';
@@ -17,7 +15,6 @@ import { WasherPayoutTable } from '../features/cash/components/WasherPayoutTable
 import {
   exportWasherPayoutsPDF,
   type SplitStrategy,
-  type WasherPayoutAllocation,
   type WasherRowStats,
 } from '../features/cash/utils/washerPayoutPdf.ts';
 
@@ -74,61 +71,11 @@ export const WasherPayoutPanel: React.FC<WasherPayoutPanelProps> = ({
     );
   };
 
-  const allocationRows: WasherPayoutAllocation[] = useMemo(() => {
-    const activeRows = rows.filter((r) => effectiveSelectedIds.includes(r.id));
-    if (activeRows.length === 0) return [];
+  const allocationRows = useMemo(() => allocateWasherPayouts({
+    rows, effectiveSelectedIds, splitStrategy, tipPoolFCFA, includeCommissions, roundingStep, roundingMode,
+  }), [rows, effectiveSelectedIds, splitStrategy, tipPoolFCFA, includeCommissions, roundingStep, roundingMode]);
 
-    const totalWeight =
-      splitStrategy === 'WASH_COUNT'
-        ? activeRows.reduce((s, r) => s + r.washCount, 0)
-        : splitStrategy === 'REVENUE'
-          ? activeRows.reduce((s, r) => s + r.generatedRevenueFCFA, 0)
-          : activeRows.length;
-
-    return activeRows.map((r) => {
-      const weight =
-        splitStrategy === 'WASH_COUNT'
-          ? r.washCount
-          : splitStrategy === 'REVENUE'
-            ? r.generatedRevenueFCFA
-            : 1;
-      const shareRatio = totalWeight > 0 ? weight / totalWeight : 1 / activeRows.length;
-      const rawTipShare = Math.round(tipPoolFCFA * shareRatio);
-      const commissionDue = includeCommissions ? Math.max(0, r.netDue) : 0;
-      const rawTotal = commissionDue + rawTipShare;
-      const roundedTotal = roundAmountFCFA(rawTotal, roundingStep, roundingMode);
-      const commissionSettled = includeCommissions ? Math.min(commissionDue, roundedTotal) : 0;
-
-      return {
-        ...r,
-        commissionDue,
-        rawTipShare,
-        rawTotal,
-        roundedTotal,
-        roundingDelta: roundedTotal - rawTotal,
-        commissionSettled,
-        tipSettled: Math.max(0, roundedTotal - commissionSettled),
-        breakdown: breakdownFCFA(roundedTotal),
-      };
-    });
-  }, [rows, effectiveSelectedIds, splitStrategy, tipPoolFCFA, includeCommissions, roundingStep, roundingMode]);
-
-  const totals = useMemo(() => {
-    const rawTotalSum = allocationRows.reduce((s, r) => s + r.rawTotal, 0);
-    const roundedTotalSum = allocationRows.reduce((s, r) => s + r.roundedTotal, 0);
-    return {
-      rawTotalSum,
-      roundedTotalSum,
-      roundingVariance: roundedTotalSum - rawTotalSum,
-      totalCommissions: allocationRows.reduce((s, r) => s + r.commissionSettled, 0),
-      totalTips: allocationRows.reduce((s, r) => s + r.tipSettled, 0),
-      drawerDebit: allocationRows.reduce(
-        (s, r) => s + r.commissionSettled + (tipsFromDrawer ? r.tipSettled : 0),
-        0
-      ),
-      aggregatedBreakdown: aggregateBreakdowns(allocationRows.map((r) => r.breakdown)),
-    };
-  }, [allocationRows, tipsFromDrawer]);
+  const totals = useMemo(() => calculatePayoutTotals(allocationRows, tipsFromDrawer), [allocationRows, tipsFromDrawer]);
 
   const handleExportPDF = () => {
     if (allocationRows.length === 0) return;

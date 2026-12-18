@@ -140,7 +140,7 @@ export function OrderClientAndAssignment({ form }: { form: Form }) {
                 <option value="">Non assigné</option>
                 {availableWashers.map((w) => (
                   <option key={w.id} value={w.id}>
-                    {w.fullName} ({w.status === 'DISPONIBLE' ? 'Disponible' : 'En poste'})
+                    {w.fullName} (Disponible)
                   </option>
                 ))}
               </select>

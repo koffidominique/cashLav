@@ -1,5 +1,5 @@
-import { request, setCachedWorkspace, generateIdempotencyKey } from "./core.ts";
-import { fetchWorkspace } from "./workspace.ts";
+import { request, generateIdempotencyKey } from "./core.ts";
+import { resolveOrderWorkspace } from "./orderWorkspace.ts";
 import type { SessionContext, WorkspaceSnapshot, VehicleCategory } from "../../types/erp.ts";
 
 export async function createWashTicket(
@@ -33,8 +33,7 @@ export async function createWashTicket(
       requireOnline: true,
     },
   );
-  const snapshot = await fetchWorkspace(ctx);
-  return snapshot;
+  return resolveOrderWorkspace(ctx, res);
 }
 
 export async function createOrder(
@@ -62,8 +61,7 @@ export async function createOrder(
       requireOnline: true,
     },
   );
-  setCachedWorkspace(ctx.tenantId, ctx.stationId, res.workspace);
-  return res.workspace;
+  return resolveOrderWorkspace(ctx, res);
 }
 
 export async function updateOrderStatus(
@@ -84,8 +82,7 @@ export async function updateOrderStatus(
     body: payload,
     requireOnline: true,
   });
-  setCachedWorkspace(ctx.tenantId, ctx.stationId, res.workspace);
-  return res;
+  return { ...res, workspace: await resolveOrderWorkspace(ctx, res) };
 }
 
 export { generateIdempotencyKey };

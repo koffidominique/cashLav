@@ -15,7 +15,11 @@ import type { CashOpenCommand, CashOpenResult } from './cash-types.js';
 
 const OPEN_ENDPOINT = 'cash.open';
 
-const OPEN_SQL_STATUSES = "'CLOTUREE', 'CLOSED', 'FERMEE', 'FERMÉE'";
+export function findOpenSessionQuery(tenantId: string, stationId: string) {
+  return sql`SELECT id FROM cash_sessions
+    WHERE tenant_id = ${tenantId} AND station_id = ${stationId}
+      AND UPPER(status) NOT IN ('CLOTUREE', 'CLOSED', 'FERMEE', 'FERMÉE') LIMIT 1`;
+}
 
 export class CashOpenService {
   constructor(private readonly db: Database) {}
@@ -34,13 +38,7 @@ export class CashOpenService {
           status: 200,
         },
         async () => {
-          const existing = await tx.execute(sql`
-            SELECT id FROM cash_sessions
-             WHERE tenant_id = ${command.tenantId}
-               AND station_id = ${command.stationId}
-               AND UPPER(status) NOT IN (${OPEN_SQL_STATUSES})
-             LIMIT 1
-          `);
+          const existing = await tx.execute(findOpenSessionQuery(command.tenantId, command.stationId));
           if (existing.rows.length > 0) {
             throw new CashError(
               409,

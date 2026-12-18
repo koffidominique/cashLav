@@ -4,19 +4,12 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { CashCheckoutModal } from '../components/CashCheckoutModal.tsx';
 import { CashVarianceBanner } from '../features/cash/components/CashVarianceBanner.tsx';
 import { computeCashVariance, computeCountedFromDenoms } from '../features/cash/utils/cashCalculations.ts';
-import type { SessionContext, WashTicket, WorkspaceSnapshot } from '../types/erp.ts';
+import type { WashTicket, WorkspaceSnapshot } from '../types/erp.ts';
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
 });
-
-const sessionCtx: SessionContext = {
-  tenantId: 'tenant-1',
-  stationId: 'st-1',
-  actorRole: 'CASHIER',
-  actorEmail: 'caisse@ivoire.ci',
-};
 
 const ticket: WashTicket = {
   id: 'tk-1',
@@ -75,11 +68,13 @@ describe('calculs caisse FCFA & écart de clôture', () => {
       <CashCheckoutModal
         ticket={ticket}
         workspace={workspace}
-        sessionCtx={sessionCtx}
+        stationName="Cocody Riviera"
+        commune="Cocody"
+        cashSessionOpen={true}
         onClose={vi.fn()}
-        onConfirmPayment={onConfirmPayment}
-        onQueuedOffline={vi.fn()}
-        onOpenReceipt={vi.fn()}
+        onConfirmCash={onConfirmPayment}
+        onQueueOfflineCash={vi.fn()}
+        onOpenReceiptPreview={vi.fn()}
       />
     );
 
@@ -94,6 +89,6 @@ describe('calculs caisse FCFA & écart de clôture', () => {
     fireEvent.click(screen.getByRole('button', { name: /confirmer encaissement espèces/i }));
 
     await waitFor(() => expect(onConfirmPayment).toHaveBeenCalledOnce());
-    expect(onConfirmPayment).toHaveBeenCalledWith(5500, expect.stringMatching(/^pay-tk-1-/));
+    expect(onConfirmPayment).toHaveBeenCalledWith("tk-1", 5500, expect.stringMatching(/^pay-tk-1-/));
   });
 });

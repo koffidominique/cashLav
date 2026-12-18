@@ -45,9 +45,7 @@ export function scopeMismatch(
   if (body.tenantId && body.tenantId !== scoped.tenantId) return 'TENANT_SCOPE_DENIED';
   if (
     body.stationId &&
-    body.stationId !== scoped.stationId &&
-    scoped.membership?.role !== 'OWNER' &&
-    scoped.membership?.role !== 'SUPERADMIN'
+    body.stationId !== scoped.stationId
   ) {
     return 'STATION_MISMATCH';
   }
@@ -63,13 +61,18 @@ export function sendCashError(reply: FastifyReply, error: unknown, requestId: st
       requestId,
     });
   }
-  const databaseError = error as { code?: string; constraint?: string };
-  if (databaseError.code === '23505' && String(databaseError.constraint ?? '').includes('uq_cash_session_open')) {
-    return reply.code(409).send({
-      error: 'Une session de caisse est déjà ouverte pour cette station',
-      code: 'CASH_SESSION_ALREADY_OPEN',
-      requestId,
-    });
+  // Drizzle wraps PostgreSQL errors in `cause`; do not treat unrelated
+  // database failures as business conflicts or disclose their details.
+  let databaseError: unknown = error;
+  for (let depth = 0; depth < 4 && databaseError && typeof databaseError === 'object'; depth++) {
+    const current = databaseError as { code?: unknown; constraint?: unknown; cause?: unknown };
+    if (current.code === '23505' && current.constraint === 'uq_cash_session_open') {
+      return reply.code(409).send({
+        error: 'Une session de caisse est déjà ouverte pour cette station',
+        code: 'CASH_SESSION_ALREADY_OPEN', requestId,
+      });
+    }
+    databaseError = current.cause;
   }
   return reply.code(503).send({
     error: 'Cash service unavailable',
@@ -128,4 +131,9 @@ export function requireCashPayout(memberships: MembershipResolver) {
     scoped.membership = membership;
     return undefined;
   };
+}
+export async function requireCashStation(request: FastifyRequest, reply: FastifyReply): Promise<void> {
+  if (!(request as unknown as ScopedRequest).stationId) {
+    await reply.code(403).send({ error: 'Station scope required', code: 'STATION_MISMATCH', requestId: request.id });
+  }
 }

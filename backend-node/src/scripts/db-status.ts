@@ -1,5 +1,5 @@
 import '../config/load-env.js';
-import { Pool } from '@neondatabase/serverless';
+import { Pool } from 'pg';
 import { z } from 'zod';
 
 const env = z.object({ DATABASE_URL: z.string().url() }).parse(process.env);

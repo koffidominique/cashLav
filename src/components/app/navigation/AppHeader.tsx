@@ -39,7 +39,7 @@ export function AppHeader({ workspace, activeTab, isOnline, onOpenPowerUp, onNew
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              {activeTab !== 'superadmin' && workspace && (
+              {activeTab !== 'superadmin' && workspace && !workspace.access?.redacted.length && (
                 <motion.button
                   type="button"
                   whileTap={BUTTON_TAP}

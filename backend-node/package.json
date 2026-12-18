@@ -14,7 +14,9 @@
     "db:migrate": "drizzle-kit migrate",
     "db:status": "tsx src/scripts/db-status.ts",
     "db:verify": "tsx src/scripts/db-verify.ts",
-    "db:check-migrations": "drizzle-kit check"
+    "db:check-migrations": "drizzle-kit check",
+    "test:postgres": "node scripts/run-postgres-tests.mjs",
+    "db:prepare-test": "node scripts/prepare-test-postgres.mjs"
   },
   "dependencies": {
     "@fastify/cors": "^10.1.0",
@@ -31,8 +33,11 @@
     "zod": "^4.1.12"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
     "@types/node": "^22.14.0",
+    "@types/pg": "^8.23.1",
     "drizzle-kit": "^0.31.5",
+    "pg": "^8.23.1",
     "tsx": "^4.20.6",
     "typescript": "^5.9.3",
     "vitest": "^5.1.2"

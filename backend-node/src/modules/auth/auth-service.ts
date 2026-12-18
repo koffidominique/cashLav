@@ -1,3 +1,4 @@
+import type { OnboardingProvisioner } from './onboarding-provisioner.js';
 import type { TokenVerifier } from './token-verifier.js';
 import type { MembershipResolver } from './membership-repository.js';
 import { NeonAuthClient } from './neon-auth-client.js';
@@ -10,7 +11,7 @@ import type {
   SignupRequest,
 } from './auth-types.js';
 import {
-  resolveBestEffortSession,
+  resolveSession,
   verifyAndRequireMembership,
 } from './session-resolver.js';
 
@@ -35,6 +36,7 @@ export class AuthService {
     private readonly neonAuth: NeonAuthClient,
     private readonly tokenVerifier: TokenVerifier,
     private readonly memberships: MembershipResolver,
+    private readonly provisioner: OnboardingProvisioner | null = null,
   ) {}
 
   async getSession(accessToken: string): Promise<{ session: AuthSessionResponse }> {
@@ -59,7 +61,7 @@ export class AuthService {
 
   async login(req: LoginRequest): Promise<{ session: AuthSessionResponse }> {
     const tokens = await this.neonAuth.login(req.email, req.password);
-    const session = await resolveBestEffortSession(
+    const session = await resolveSession(
       this.tokenVerifier,
       this.memberships,
       tokens.access_token,
@@ -70,7 +72,7 @@ export class AuthService {
     return { session };
   }
 
-  async signup(req: SignupRequest): Promise<{ message: string; pendingEmailConfirmation: boolean }> {
+  async signup(req: SignupRequest): Promise<{ message: string; pendingEmailConfirmation: boolean; accessToken?: string; refreshToken?: string }> {
     if (!req.password || req.password.length < 5) {
       throw new Error('Mot de passe trop court');
     }
@@ -78,19 +80,13 @@ export class AuthService {
     const result = await this.neonAuth.signup(req.email, req.password, req.fullName);
 
     if (result.tokens) {
-      await resolveBestEffortSession(
-        this.tokenVerifier,
-        this.memberships,
-        result.tokens.access_token,
-        result.tokens.refresh_token,
-        result.tokens.expires_in,
-        result.tokens.email,
-      );
+      await this.tokenVerifier.verify(result.tokens.access_token);
       return {
         message: result.pendingEmailConfirmation
           ? 'Compte créé. Vérifiez votre adresse e-mail.'
           : 'Compte créé avec succès.',
         pendingEmailConfirmation: result.pendingEmailConfirmation,
+        ...(!result.pendingEmailConfirmation ? { accessToken: result.tokens.access_token, refreshToken: result.tokens.refresh_token } : {}),
       };
     }
 
@@ -102,7 +98,7 @@ export class AuthService {
 
   async refresh(req: RefreshRequest): Promise<{ session: AuthSessionResponse }> {
     const tokens = await this.neonAuth.refresh(req.refreshToken);
-    const session = await resolveBestEffortSession(
+    const session = await resolveSession(
       this.tokenVerifier,
       this.memberships,
       tokens.access_token,
@@ -114,6 +110,18 @@ export class AuthService {
   }
 
   async onboarding(req: OnboardingRequest): Promise<{ session: AuthSessionResponse }> {
+    let identity;
+    try {
+      identity = await this.tokenVerifier.verify(req.accessToken);
+    } catch {
+      throw new Error('Onboarding access token could not be verified');
+    }
+    if (req.pinCode.trim()) throw new Error('PIN_UNSUPPORTED');
+    const existing = await this.memberships.listActiveMemberships(identity.subject);
+    if (!existing.length) {
+      if (!this.provisioner) throw new Error('Onboarding database unavailable');
+      await this.provisioner.create(identity, req);
+    }
     const session = await verifyAndRequireMembership(
       this.tokenVerifier,
       this.memberships,

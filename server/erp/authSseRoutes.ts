@@ -81,6 +81,10 @@ export function registerAuthAndSseRoutes(
   router.post('/auth/onboarding', (req, res) => {
     const accessToken = String(req.body?.accessToken ?? '');
     const pending = pendingUsers.get(accessToken);
+    if (!pending) {
+      res.status(401).json({ error: 'Inscription expirée ou invalide' });
+      return;
+    }
     const companyName = String(req.body?.companyName ?? '').trim() || 'Ma Station Lavage';
     const stationName = String(req.body?.stationName ?? '').trim() || 'Station Principale';
     const commune = String(req.body?.commune ?? '').trim() || 'Abidjan';

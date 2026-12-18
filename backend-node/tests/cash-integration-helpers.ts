@@ -67,14 +67,14 @@ export async function seedCashIntegrationTenant(
   await db.execute(sql`INSERT INTO stations (id, tenant_id, name, address, is_active) VALUES (${station}, ${tenant}, 'Cash Station', 'Abidjan', true)`);
   await db.execute(sql`INSERT INTO service_packages (id, name, commission_rate, prices_fcfa) VALUES (${packageId}, 'Integration', 30, '{"BERLINE": 5000}'::jsonb)`);
   await db.execute(sql`INSERT INTO washers (id, tenant_id, station_id, full_name) VALUES (${washerId}, ${tenant}, ${station}, 'Integration Washer')`);
-  await db.execute(sql`INSERT INTO wash_tickets (id, tenant_id, station_id, ticket_number, category, package_id, package_name, base_price_fcfa, total_fcfa, status) VALUES (${ticketId}, ${tenant}, ${station}, ${`IT-${Date.now()}-${ticketId}`}, 'BERLINE', ${packageId}, 'Integration', 5000, 5000, 'EN_ATTENTE')`);
+  await db.execute(sql`INSERT INTO wash_tickets (id, tenant_id, station_id, ticket_number, category, package_id, package_name, base_price_fcfa, total_fcfa, status) VALUES (${ticketId}, ${tenant}, ${station}, ${`IT-${ticketId}`}, 'BERLINE', ${packageId}, 'Integration', 5000, 5000, 'PRET_A_ENCAISSER')`);
   let otherStation: string | undefined;
   let otherTicket: string | undefined;
-  if (process.env.CASH_INTEGRATION_OTHER_STATION === '1') {
+  {
     otherStation = randomUUID();
     otherTicket = randomUUID();
     await db.execute(sql`INSERT INTO stations (id, tenant_id, name, is_active) VALUES (${otherStation}, ${tenant}, 'Other Station', true)`);
-    await db.execute(sql`INSERT INTO wash_tickets (id, tenant_id, station_id, ticket_number, category, package_id, package_name, base_price_fcfa, total_fcfa, status) VALUES (${otherTicket}, ${tenant}, ${otherStation}, ${`IT-OTHER-${Date.now()}-${otherTicket}`}, 'BERLINE', ${packageId}, 'Integration', 5000, 5000, 'EN_ATTENTE')`);
+    await db.execute(sql`INSERT INTO wash_tickets (id, tenant_id, station_id, ticket_number, category, package_id, package_name, base_price_fcfa, total_fcfa, status) VALUES (${otherTicket}, ${tenant}, ${otherStation}, ${`IT-OTHER-${otherTicket}`}, 'BERLINE', ${packageId}, 'Integration', 5000, 5000, 'PRET_A_ENCAISSER')`);
   }
   return { tenant, station, packageId, washerId, ticketId, otherStation, otherTicket };
 }

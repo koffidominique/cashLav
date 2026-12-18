@@ -1,3 +1,4 @@
+import { isoDateDaysAgo, aggregateClosureTotals } from '../features/cash/utils/closureHistory.ts';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useOnlineStatus } from '../hooks/useOnlineStatus.ts';
 import { fetchCashClosuresHistory, type SessionContext } from '../lib/api.ts';
@@ -21,41 +22,6 @@ interface CashClosuresHistoryPanelProps {
   sessionCtx: SessionContext;
   actorRole: UserRole;
   onOpenReceipt: (receipt: ReceiptDocumentData) => void;
-}
-
-function isoDateDaysAgo(days: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() - days);
-  return d.toISOString().slice(0, 10);
-}
-
-function aggregateClosureTotals(items: CashClosureHistoryItem[]): CashClosuresHistoryResponse['totals'] {
-  return items.reduce(
-    (acc, item) => {
-      const s = item.session;
-      acc.sessionsCount += 1;
-      if (s.status === 'CLOTUREE') acc.closedCount += 1;
-      acc.openingFloatFCFA += s.openingFloatFCFA;
-      acc.totalCashInFCFA += s.totalCashInFCFA;
-      acc.totalCashOutFCFA += s.totalCashOutFCFA;
-      acc.totalRefundsFCFA += s.totalRefundsFCFA;
-      acc.expectedCashFCFA += s.expectedCashFCFA;
-      acc.countedCashFCFA += typeof s.countedCashFCFA === 'number' ? s.countedCashFCFA : s.expectedCashFCFA;
-      acc.varianceFCFA += s.varianceFCFA ?? 0;
-      return acc;
-    },
-    {
-      sessionsCount: 0,
-      closedCount: 0,
-      openingFloatFCFA: 0,
-      totalCashInFCFA: 0,
-      totalCashOutFCFA: 0,
-      totalRefundsFCFA: 0,
-      expectedCashFCFA: 0,
-      countedCashFCFA: 0,
-      varianceFCFA: 0,
-    }
-  );
 }
 
 export const CashClosuresHistoryPanel: React.FC<CashClosuresHistoryPanelProps> = ({
@@ -173,10 +139,10 @@ export const CashClosuresHistoryPanel: React.FC<CashClosuresHistoryPanelProps> =
   );
 
   const scopeLabel = useMemo(() => {
-    if (stationFilter === 'ALL') return `Réseau complet (${workspace.stations.length} stations)`;
+    if (stationFilter === 'ALL') return `${workspace.access?.stationsComplete === false ? 'Stations autorisées' : 'Réseau complet'} (${workspace.stations.length} stations)`;
     const st = workspace.stations.find((s) => s.id === stationFilter);
     return st ? `${st.name} (${st.code})` : 'Station active';
-  }, [stationFilter, workspace.stations]);
+  }, [stationFilter, workspace.stations, workspace.access?.stationsComplete]);
 
   const applyDatePreset = (days: number | 'ALL') => {
     if (days === 'ALL') {

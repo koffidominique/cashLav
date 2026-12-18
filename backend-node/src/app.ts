@@ -11,6 +11,10 @@ import { registerAuthRoutes } from './routes/auth.js';
 import { registerCashRoutes } from './routes/cash.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerStationsRoutes } from './routes/stations.js';
+import { registerWorkspaceRoutes } from './routes/workspace.js';
+import { registerOrderTransitionRoute } from './routes/orders-transition.js';
+import { registerOrderCreateRoute } from './routes/orders-create.js';
+import { registerSmsRoutes } from './routes/sms.js';
 import { registerTicketsRoutes } from './routes/tickets.js';
 
 // Domain schemas with Zod validation - available for use by domain routers
@@ -68,8 +72,12 @@ export async function buildApp(dependencies: AppDependencies): Promise<FastifyIn
   // Register routes
   registerAuthRoutes(app, container.authService);
   registerAnalyticsRoutes(app, container);
+  registerWorkspaceRoutes(app, container);
   registerStationsRoutes(app, container);
   registerTicketsRoutes(app, container);
+  registerOrderCreateRoute(app, container);
+  registerOrderTransitionRoute(app, container);
+  registerSmsRoutes(app, container);
   registerCashRoutes(app, container);
   registerHealthRoutes(app, dependencies);
 

@@ -1,4 +1,5 @@
-import { request, setCachedWorkspace, generateIdempotencyKey } from "./core.ts";
+import { request, generateIdempotencyKey } from "./core.ts";
+import { resolveCashWorkspace } from './cashWorkspace.ts';
 import type { SessionContext, WorkspaceSnapshot, CashDenominationCount, ExpenseCategory } from "../../types/erp.ts";
 
 export async function recordCashPayment(
@@ -6,7 +7,7 @@ export async function recordCashPayment(
   payload: { ticketId: string; cashReceivedFCFA: number },
   idempotencyKey: string,
 ): Promise<WorkspaceSnapshot> {
-  const res = await request<{ workspace: WorkspaceSnapshot }>(
+  const res = await request<unknown>(
     "/api/v1/app/cash/payments",
     ctx,
     {
@@ -16,8 +17,7 @@ export async function recordCashPayment(
       requireOnline: true,
     },
   );
-  setCachedWorkspace(ctx.tenantId, ctx.stationId, res.workspace);
-  return res.workspace;
+  return resolveCashWorkspace(ctx, res);
 }
 
 export async function recordCompensatingRefund(
@@ -25,7 +25,7 @@ export async function recordCompensatingRefund(
   payload: { parentEntryId: string; amountFCFA: number; reason: string },
   idempotencyKey: string,
 ): Promise<WorkspaceSnapshot> {
-  const res = await request<{ workspace: WorkspaceSnapshot }>(
+  const res = await request<unknown>(
     "/api/v1/app/cash/refunds",
     ctx,
     {
@@ -35,8 +35,7 @@ export async function recordCompensatingRefund(
       requireOnline: true,
     },
   );
-  setCachedWorkspace(ctx.tenantId, ctx.stationId, res.workspace);
-  return res.workspace;
+  return resolveCashWorkspace(ctx, res);
 }
 
 export async function openCashRegister(
@@ -44,7 +43,7 @@ export async function openCashRegister(
   openingFloatFCFA: number,
   idempotencyKey: string,
 ): Promise<WorkspaceSnapshot> {
-  const res = await request<{ workspace: WorkspaceSnapshot }>(
+  const res = await request<unknown>(
     "/api/v1/app/cash/open",
     ctx,
     {
@@ -54,8 +53,7 @@ export async function openCashRegister(
       requireOnline: true,
     },
   );
-  setCachedWorkspace(ctx.tenantId, ctx.stationId, res.workspace);
-  return res.workspace;
+  return resolveCashWorkspace(ctx, res);
 }
 
 export async function addCashExpense(
@@ -68,7 +66,7 @@ export async function addCashExpense(
   },
   idempotencyKey: string,
 ): Promise<WorkspaceSnapshot> {
-  const res = await request<{ workspace: WorkspaceSnapshot }>(
+  const res = await request<unknown>(
     "/api/v1/app/cash/expenses",
     ctx,
     {
@@ -78,8 +76,7 @@ export async function addCashExpense(
       requireOnline: true,
     },
   );
-  setCachedWorkspace(ctx.tenantId, ctx.stationId, res.workspace);
-  return res.workspace;
+  return resolveCashWorkspace(ctx, res);
 }
 
 export async function recordWasherPayouts(
@@ -95,7 +92,7 @@ export async function recordWasherPayouts(
   },
   idempotencyKey: string,
 ): Promise<WorkspaceSnapshot> {
-  const res = await request<{ workspace: WorkspaceSnapshot }>(
+  const res = await request<unknown>(
     "/api/v1/app/cash/washer-payouts",
     ctx,
     {
@@ -105,8 +102,7 @@ export async function recordWasherPayouts(
       requireOnline: true,
     },
   );
-  setCachedWorkspace(ctx.tenantId, ctx.stationId, res.workspace);
-  return res.workspace;
+  return resolveCashWorkspace(ctx, res);
 }
 
 export async function closeCashRegister(
@@ -114,7 +110,7 @@ export async function closeCashRegister(
   payload: { countedCashFCFA?: number; denominations?: CashDenominationCount },
   idempotencyKey: string,
 ): Promise<WorkspaceSnapshot> {
-  const res = await request<{ workspace: WorkspaceSnapshot }>(
+  const res = await request<unknown>(
     "/api/v1/app/cash/close",
     ctx,
     {
@@ -124,8 +120,7 @@ export async function closeCashRegister(
       requireOnline: true,
     },
   );
-  setCachedWorkspace(ctx.tenantId, ctx.stationId, res.workspace);
-  return res.workspace;
+  return resolveCashWorkspace(ctx, res);
 }
 
 export async function fetchCashClosuresHistory(

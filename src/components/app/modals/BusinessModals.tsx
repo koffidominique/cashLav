@@ -1,3 +1,4 @@
+import { CHECKOUT_DOMAINS, TICKET_DOMAINS, missingDomains } from '../../../lib/workspaceAccess.ts';
 import React, { lazy } from 'react';
 import { AnimatePresence } from 'framer-motion';
 import { NewTicketModal } from '../../NewTicketModal.tsx';
@@ -34,10 +35,16 @@ export function BusinessModals({ workspace, isMobile, showNewTicket, showMobileN
   onCloseTicket, onCloseMobileTicket, onCloseCheckout, onCloseReceipt, onOpenReceipt,
   onSubmitOrder, onConfirmCash, onQueueOfflineCash }: Props) {
   const activeStation = workspace?.stations?.find((station) => station.id === workspace.activeStationId);
+  const ticketBlocked = workspace && missingDomains(workspace, TICKET_DOMAINS).length > 0;
+  const checkoutBlocked = workspace && missingDomains(workspace, CHECKOUT_DOMAINS).length > 0;
   const openSession = workspace?.cashSessions?.find((session) => session.status === 'OUVERTE');
   return <>
+        {workspace && ticketBlocked && (showNewTicket || showMobileNewTicketFlow) && <div role="alert" className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center">
+          <div className="p-6 rounded-xl bg-white text-slate-900">Création indisponible : certaines données sont masquées.
+            <button type="button" onClick={() => { onCloseTicket(); onCloseMobileTicket(); }}> Fermer</button></div>
+        </div>}
         <AnimatePresence>
-          {workspace && showNewTicket && (
+          {workspace && !ticketBlocked && showNewTicket && (
             <NewTicketModal
               key="new-ticket-modal"
               workspace={workspace}
@@ -53,7 +60,7 @@ export function BusinessModals({ workspace, isMobile, showNewTicket, showMobileN
 
         {isMobile && (
           <AnimatePresence>
-            {workspace && showMobileNewTicketFlow && (
+            {workspace && !ticketBlocked && showMobileNewTicketFlow && (
               <MobileNewTicketFlow
                 key="mobile-new-ticket-flow"
                 workspace={workspace}
@@ -68,8 +75,12 @@ export function BusinessModals({ workspace, isMobile, showNewTicket, showMobileN
           </AnimatePresence>
         )}
 
+        {workspace && checkoutBlocked && checkoutTicket && <div role="alert" className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center">
+          <div className="p-6 rounded-xl bg-white text-slate-900">Encaissement indisponible : certaines données sont masquées.
+            <button type="button" onClick={onCloseCheckout}> Fermer</button></div>
+        </div>}
         <AnimatePresence>
-          {workspace && checkoutTicket && (
+          {workspace && !checkoutBlocked && checkoutTicket && (
             <CashCheckoutModal
               key={`checkout-${checkoutTicket.id}`}
               ticket={checkoutTicket}

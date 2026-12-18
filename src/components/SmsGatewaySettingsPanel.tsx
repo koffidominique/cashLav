@@ -47,7 +47,8 @@ const PROVIDERS: SmsGatewayProvider[] = [
   'LAFRICAINEMOBILE_CI',
 ];
 
-export const SmsGatewaySettingsPanel: React.FC<SmsGatewaySettingsPanelProps> = ({
+export const SmsGatewaySettingsPanel: React.FC<SmsGatewaySettingsPanelProps> = (props) => props.workspace.smsConfig && !props.workspace.access?.redacted.includes('sms') ? <SmsGatewaySettingsPanelContent {...props} /> : <div role="alert">Données SMS masquées.</div>;
+const SmsGatewaySettingsPanelContent: React.FC<SmsGatewaySettingsPanelProps> = ({
   workspace,
   actorRole,
   onSaveSmsConfig,
@@ -56,13 +57,12 @@ export const SmsGatewaySettingsPanel: React.FC<SmsGatewaySettingsPanelProps> = (
   const isOnline = useOnlineStatus();
   const canEdit = actorRole !== 'CASHIER';
   const activeStation = workspace.stations.find((s) => s.id === workspace.activeStationId);
-
-  const [enabled, setEnabled] = useState(workspace.smsConfig.enabled);
-  const [provider, setProvider] = useState<SmsGatewayProvider>(workspace.smsConfig.provider);
-  const [senderId, setSenderId] = useState(workspace.smsConfig.senderId);
-  const [templateText, setTemplateText] = useState(workspace.smsConfig.templateText);
-  const [costPerSmsFCFA, setCostPerSmsFCFA] = useState(workspace.smsConfig.costPerSmsFCFA);
-  const [failRate, setFailRate] = useState(workspace.smsConfig.simulateFailureRatePercent);
+  const [enabled, setEnabled] = useState(workspace.smsConfig!.enabled);
+  const [provider, setProvider] = useState<SmsGatewayProvider>(workspace.smsConfig!.provider);
+  const [senderId, setSenderId] = useState(workspace.smsConfig!.senderId);
+  const [templateText, setTemplateText] = useState(workspace.smsConfig!.templateText);
+  const [costPerSmsFCFA, setCostPerSmsFCFA] = useState(workspace.smsConfig!.costPerSmsFCFA);
+  const [failRate, setFailRate] = useState(workspace.smsConfig!.simulateFailureRatePercent);
 
   const [testPhone, setTestPhone] = useState('+225 07 58 21 04 90');
   const [testClient, setTestClient] = useState('M. Diallo');

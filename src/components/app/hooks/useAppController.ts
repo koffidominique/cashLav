@@ -82,7 +82,7 @@ export function useAppController() {
     )
   );
 
-  const runMutation = createWorkspaceMutation({ sessionCtx, scope, period, setWorkspace, setAnalytics, setErrorMsg });
+  const runMutation = createWorkspaceMutation({ sessionCtx, scope, period, setWorkspace, setWorkspaceLoadError, setAnalytics, setErrorMsg });
 
   const showSmsFeedback = (log?: SmsMessageLog | null) => {
     if (!log) return;

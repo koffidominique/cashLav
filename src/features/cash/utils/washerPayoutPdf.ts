@@ -1,7 +1,7 @@
 import { jsPDF } from 'jspdf';
 import {
   formatBreakdownCompact,
-  type CfaBreakdown,
+  type CFABreakdown,
   type RoundingStepFCFA,
 } from '../../../lib/cfaRounding.ts';
 import { formatFCFAPrint } from '../../../lib/receiptExport.ts';
@@ -30,7 +30,7 @@ export interface WasherPayoutAllocation extends WasherRowStats {
   roundingDelta: number;
   commissionSettled: number;
   tipSettled: number;
-  breakdown: CfaBreakdown;
+  breakdown: CFABreakdown;
 }
 
 export function exportWasherPayoutsPDF(params: {
@@ -40,7 +40,7 @@ export function exportWasherPayoutsPDF(params: {
   splitStrategy: SplitStrategy;
   roundingStep: RoundingStepFCFA;
   roundedTotalSum: number;
-  aggregatedBreakdown: CfaBreakdown;
+  aggregatedBreakdown: CFABreakdown;
   allocationRows: WasherPayoutAllocation[];
 }): string {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });

@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { QuickPackageSelector } from './order/QuickPackageSelector.tsx';
 import { Award, WifiOff, X } from 'lucide-react';
+import { OrderRefreshAfterCommitError } from '../lib/api/orderWorkspace.ts';
 import { useOnlineStatus } from '../hooks/useOnlineStatus.ts';
 import { generateIdempotencyKey, createWashTicket, type SessionContext } from '../lib/api.ts';
 import {
@@ -43,6 +44,7 @@ export const QuickTicketModal: React.FC<QuickTicketModalProps> = ({
   );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [committed, setCommitted] = useState(false);
 
   const selectedPackage =
     workspace.packages.find((p) => p.id === servicePackageId) ?? workspace.packages[0];
@@ -50,6 +52,7 @@ export const QuickTicketModal: React.FC<QuickTicketModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (committed) return;
     if (!isOnline) {
       setError('Connexion réseau perdue : création de ticket bloquée.');
       return;
@@ -70,6 +73,7 @@ export const QuickTicketModal: React.FC<QuickTicketModalProps> = ({
       onSuccess();
       onClose();
     } catch (err) {
+      if (err instanceof OrderRefreshAfterCommitError) setCommitted(true);
       setError(err instanceof Error ? err.message : 'Erreur lors de la création.');
     } finally {
       setSubmitting(false);
@@ -195,7 +199,7 @@ export const QuickTicketModal: React.FC<QuickTicketModalProps> = ({
               whileHover={BUTTON_HOVER}
               whileTap={BUTTON_TAP}
               type="submit"
-              disabled={submitting || !isOnline}
+              disabled={submitting || !isOnline || committed}
               className="min-h-[48px] px-6 rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:opacity-45 text-slate-950 font-semibold text-sm erp-cta-cyan whitespace-nowrap cursor-pointer"
             >
               {submitting

@@ -25,6 +25,7 @@ describe('authorization policy', () => {
     expect(authorize(manager, 'tickets.view', { tenantId: 'tenant-a' }).reason).toBe('STATION_MISMATCH');
     expect(authorize({ ...manager, stationIds: [] }, 'tickets.view', { tenantId: 'tenant-a', stationId: 'station-a' }).reason).toBe('STATION_MISMATCH');
     expect(authorize(owner, 'tickets.view', { tenantId: 'tenant-a', stationId: 'station-b' }).reason).toBe('STATION_MISMATCH');
+    expect(authorize({ ...owner, stationIds: [] }, 'tickets.view', { tenantId: 'tenant-a', stationId: 'station-a' }).reason).toBe('STATION_MISMATCH');
     expect(authorize({ ...manager, active: false }, 'tickets.view', { tenantId: 'tenant-a' }).reason).toBe('INACTIVE');
   });
 

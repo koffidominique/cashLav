@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "esModuleInterop": true },
+  "include": ["server.ts", "server/**/*.ts"],
+  "exclude": ["dist", "backend-node", "node_modules"]
+}

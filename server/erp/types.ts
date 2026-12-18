@@ -46,10 +46,10 @@ export interface ErpRuntimeContext {
   pendingUsers: Map<string, { email: string; password: string; fullName: string; userId: string }>;
   memberOverrides: Map<string, Record<string, boolean>>;
   roles: Role[];
-  vehicleCategories: BusinessVehicleCategory[];
-  catalogServices: Service[];
-  crmCustomers: Customer[];
-  crmVehicles: Vehicle[];
+  vehicleCategories: Map<string, BusinessVehicleCategory[]>;
+  catalogServices: Map<string, Service[]>;
+  crmCustomers: Map<string, Customer[]>;
+  crmVehicles: Map<string, Vehicle[]>;
   subscriptionRequests: SubscriptionRequest[];
   supportTickets: SupportTicket[];
   ticketInventoryDeducted: Set<string>;

@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Container } from '../container.js';
 import type { ActiveMembership } from '../modules/auth/membership-repository.js';
-import type { ActorMembership } from '../modules/authorization/rbac.js';
+import { authorize, type ActorMembership } from '../modules/authorization/rbac.js';
 import { AnalyticsScopeError } from '../modules/analytics/analytics-service.js';
 import { requirePermission, requireScope } from '../plugins/authorization.js';
 
@@ -28,14 +28,22 @@ export function registerAnalyticsRoutes(app: FastifyInstance, container: Contain
     async (request, reply) => {
       const scoped = request as unknown as ScopedRequest;
       const query = request.query as AnalyticsQuery;
-      const effectiveStation = query.station ?? query.stationId;
-
-      if (effectiveStation === 'ALL' && scoped.membership.role === 'CASHIER') {
-        return reply.code(403).send({
-          error: 'Cross-station scope denied',
-          code: 'CROSS_STATION_DENIED',
-          requestId: request.id,
-        });
+      const requestedStation = query.station ?? query.stationId ?? scoped.stationId;
+      if (!requestedStation) {
+        return reply.code(403).send({ error: 'Station scope required', code: 'STATION_MISMATCH', requestId: request.id });
+      }
+      if (requestedStation === 'ALL' && !['OWNER', 'SUPERADMIN'].includes(scoped.membership.role)) {
+        return reply.code(403).send({ error: 'Cross-station analytics unavailable', code: 'CROSS_STATION_DENIED', requestId: request.id });
+      }
+      const actor: ActorMembership = {
+        userId: request.identity?.subject ?? '', tenantId: scoped.membership.tenantId,
+        stationIds: scoped.membership.stationIds, role: scoped.membership.role,
+        active: true, permissions: scoped.membership.permissions,
+      };
+      if (requestedStation !== 'ALL' && !authorize(actor, 'analytics.view', {
+        tenantId: scoped.tenantId, stationId: requestedStation,
+      }).allowed) {
+        return reply.code(403).send({ error: 'Station scope denied', code: 'STATION_MISMATCH', requestId: request.id });
       }
 
       if (!container.databaseAvailable || !container.analyticsService) {
@@ -47,19 +55,11 @@ export function registerAnalyticsRoutes(app: FastifyInstance, container: Contain
       }
 
       try {
-        const actor: ActorMembership = {
-          userId: request.identity?.subject ?? '',
-          tenantId: scoped.membership.tenantId,
-          stationIds: scoped.membership.stationIds,
-          role: scoped.membership.role,
-          active: true,
-          permissions: scoped.membership.permissions,
-        };
         const payload = await container.analyticsService.overview(
           {
             tenantId: scoped.tenantId,
-            stationId: query.stationId,
-            stationParam: query.station,
+            stationId: requestedStation === 'ALL' ? undefined : requestedStation,
+            stationParam: requestedStation === 'ALL' ? 'ALL' : undefined,
             period: query.period,
           },
           actor,

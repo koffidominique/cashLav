@@ -1,3 +1,4 @@
+import { missingTabDomains } from '../../../lib/workspaceAccess.ts';
 import React, { Suspense, lazy } from 'react';
 import { motion } from 'framer-motion';
 import { BaysQueueView } from '../../BaysQueueView.tsx';
@@ -57,6 +58,11 @@ export function WorkspaceTabsContent(props: Props) {
     onSelectStation, onNavigate, onOpenNewTicket, onOpenMobileNewTicket, onOpenCheckout,
     onOpenReceipt, runMutation, showSmsFeedback, sendSms,
   } = props;
+
+  const missing = missingTabDomains(workspace, activeTab);
+  if (missing.length) return <div role="alert" className="p-5 rounded-xl erp-surface">
+    Certaines données sont masquées pour votre profil ou votre périmètre : {missing.join(', ')}. Contactez votre administrateur.
+  </div>;
 
   return (
     <motion.div

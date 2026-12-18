@@ -183,7 +183,7 @@ export default function App() {
           />
         )}
 
-        <StockAlertToasts stockAlerts={stockAlerts} onOpenInventory={() => setActiveTab('inventory')} />
+        {!workspace?.access?.redacted.includes('inventory') && <StockAlertToasts stockAlerts={stockAlerts} onOpenInventory={() => setActiveTab('inventory')} />}
 
         <OfflineIndicator
           items={offlineQueue.items} pendingCount={offlineQueue.pendingCount}

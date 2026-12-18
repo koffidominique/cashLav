@@ -98,7 +98,7 @@ describe('onboarding verifies the access token', () => {
           refreshToken: 'refresh-token',
         },
       });
-      expect(response.statusCode).toBe(200);
+      expect(response.statusCode).toBe(401);
       expect(response.json().code).toBe('ONBOARDING_FAILED');
       expect(response.json()).not.toHaveProperty('session');
     } finally {

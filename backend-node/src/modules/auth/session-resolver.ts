@@ -2,10 +2,6 @@ import type { TokenVerifier, AuthenticatedIdentity } from './token-verifier.js';
 import type { MembershipResolver } from './membership-repository.js';
 import type { AuthSessionResponse } from './auth-types.js';
 
-export const DEFAULT_TENANT_ID = '00000000-0000-0000-0000-000000000000';
-export const DEFAULT_STATION_ID = '00000000-0000-0000-0000-000000000000';
-const DAY_SECONDS = 24 * 60 * 60;
-
 export function nowPlusSeconds(seconds: number): number {
   return Math.floor(Date.now() / 1000) + seconds;
 }
@@ -25,7 +21,7 @@ export async function verifyAndRequireMembership(
   }
 
   const active = await memberships.listActiveMemberships(identity.subject);
-  if (active.length === 0) {
+  if (active.length === 0 || !active[0]?.stationIds[0]) {
     throw new Error('No active ERP membership');
   }
 
@@ -33,7 +29,7 @@ export async function verifyAndRequireMembership(
   return {
     accessToken,
     refreshToken,
-    expiresAt: nowPlusSeconds(DAY_SECONDS),
+    expiresAt: identity.expiresAt,
     email: identity.email ?? '',
     tenantId: membership.tenantId,
     stationId: membership.stationIds[0] ?? '',
@@ -41,7 +37,7 @@ export async function verifyAndRequireMembership(
   };
 }
 
-export async function resolveBestEffortSession(
+export async function resolveSession(
   tokenVerifier: TokenVerifier,
   memberships: MembershipResolver,
   accessToken: string,
@@ -56,29 +52,17 @@ export async function resolveBestEffortSession(
     throw new Error('Session token could not be verified');
   }
 
-  let tenantId = DEFAULT_TENANT_ID;
-  let stationId = DEFAULT_STATION_ID;
-  let actorRole = 'CASHIER';
-
-  try {
-    const active = await memberships.listActiveMemberships(identity.subject);
-    const membership = active[0];
-    if (membership) {
-      tenantId = membership.tenantId;
-      stationId = membership.stationIds[0] ?? DEFAULT_STATION_ID;
-      actorRole = membership.role;
-    }
-  } catch {
-    // Membership lookup is best-effort for session construction; keep defaults.
-  }
+  const active = await memberships.listActiveMemberships(identity.subject);
+  const membership = active[0];
+  if (!membership || !membership.stationIds[0]) throw new Error('No active ERP membership');
 
   return {
     accessToken,
     refreshToken,
-    expiresAt: nowPlusSeconds(expiresIn),
+    expiresAt: Math.min(identity.expiresAt, nowPlusSeconds(expiresIn)),
     email: identity.email ?? email,
-    tenantId,
-    stationId,
-    actorRole,
+    tenantId: membership.tenantId,
+    stationId: membership.stationIds[0]!,
+    actorRole: membership.role,
   };
 }

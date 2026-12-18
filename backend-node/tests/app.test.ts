@@ -220,7 +220,7 @@ describe('Analytics overview route', () => {
     await app.close();
   });
 
-  it('allows OWNER cross-station scope', async () => {
+  it('allows OWNER cross-station scope bounded by membership', async () => {
     const repository = ownerMemberships();
     const app = await buildApp({ config, database: { health: { ping: async () => undefined }, db: fakeDb }, tokenVerifier, memberships: repository, neonAuthClient, logger: false });
     const response = await app.inject({

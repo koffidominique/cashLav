@@ -117,7 +117,7 @@ export function useStockAlerts(workspace: WorkspaceSnapshot | null) {
   const armedStateRef = useRef<Map<string, boolean>>(new Map());
 
   const evaluatedItems = useMemo(() => {
-    if (!workspace || !workspace.inventory) return [];
+    if (!workspace || !workspace.inventory || workspace.access?.redacted.includes('inventory')) return [];
     return workspace.inventory.map(evaluateInventoryItem);
   }, [workspace]);
 
@@ -144,7 +144,7 @@ export function useStockAlerts(workspace: WorkspaceSnapshot | null) {
   }, [alertHistory]);
 
   useEffect(() => {
-    if (!workspace || !workspace.plan.entitlements.allowInventoryModule) return;
+    if (!workspace || workspace.access?.redacted.includes('inventory') || !workspace.plan.entitlements.allowInventoryModule) return;
 
     const activeStation = workspace.stations.find((s) => s.id === workspace.activeStationId);
     const stationName = activeStation?.name ?? 'Station';
