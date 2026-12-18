@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "npm run lint && npm run test:backend",
+    "test": "npm run lint && npm run test:frontend && npm run test:backend",
     "dev:frontend": "vite --host 0.0.0.0",
     "dev:backend": "npm --prefix backend-node run dev",
     "dev:all": "concurrently --kill-others-on-fail \"npm:dev:frontend\" \"npm:dev:backend\"",
@@ -22,7 +22,10 @@
     "db:migrate": "npm --prefix backend-node run db:migrate",
     "db:status": "npm --prefix backend-node run db:status",
     "db:verify": "npm --prefix backend-node run db:verify",
-    "typecheck": "npm run lint && npm run typecheck:backend"
+    "typecheck": "npm run lint && npm run typecheck:backend",
+    "check:lines": "node scripts/check-file-lines.mjs",
+    "test:lines": "node --test scripts/check-file-lines.test.mjs",
+    "test:frontend": "vitest run"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
@@ -40,15 +43,18 @@
     "vite": "^8.3.0"
   },
   "devDependencies": {
+    "@testing-library/react": "^16.3.3",
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.4.21",
     "concurrently": "^10.1.0",
     "esbuild": "^0.28.0",
+    "jsdom": "^27.4.0",
     "tailwindcss": "^4.3.3",
     "typescript": "^7.0.2",
-    "vite-plugin-pwa": "^2.0.0"
+    "vite-plugin-pwa": "^2.0.0",
+    "vitest": "^5.1.2"
   },
   "overrides": {
     "glob": ">=15.0.5",

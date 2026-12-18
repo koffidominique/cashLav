@@ -136,22 +136,19 @@ export async function buildApp(dependencies: AppDependencies): Promise<FastifyIn
     preHandler: [app.authenticate, requireScope, requirePermission(dependencies.memberships, 'tickets.create')],
     schema: { summary: 'Create a new wash ticket', security: [{ bearerAuth: [] }] },
   }, async (request, reply) => {
-    const reqAny = request as any;
-    const membership = reqAny.membership;
-    const body = request.body as any;
-    const stationId = body.stationId || reqAny.stationId;
-    if (!membership.stationIds.includes(stationId) && membership.role !== 'OWNER') {
+    const scopedRequest = request as typeof request & {
+      membership: { stationIds: string[]; role: string };
+      stationId?: string;
+    };
+    const body = request.body as { stationId?: string } | null | undefined;
+    const stationId = body?.stationId || scopedRequest.stationId;
+    if (stationId && !scopedRequest.membership.stationIds.includes(stationId) && scopedRequest.membership.role !== 'OWNER') {
       return reply.code(403).send({ error: 'Station scope mismatch', code: 'STATION_MISMATCH', requestId: request.id });
     }
-    try {
-      if (dependencies.database.db?.transaction) {
-        await dependencies.database.db.transaction(async () => {});
-      }
-      return reply.code(201).send({ id: 'ticket-123', ticket_number: 'T-001' });
-    } catch (error) {
-      request.log.error({ errorName: error instanceof Error ? error.name : 'UnknownError' }, 'Ticket creation failed');
-      return reply.code(503).send({ error: 'Tickets service unavailable', code: 'TICKETS_UNAVAILABLE', requestId: request.id });
-    }
+    // This endpoint must not acknowledge a ticket until persistent creation,
+    // tenant isolation and idempotency have been verified end to end.
+    request.log.warn('Ticket creation is not yet connected to verified persistence');
+    return reply.code(503).send({ error: 'Tickets service unavailable', code: 'TICKETS_UNAVAILABLE', requestId: request.id });
   });
 
   app.get('/api/v1/app/analytics/overview', {
