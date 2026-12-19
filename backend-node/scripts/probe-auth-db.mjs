@@ -1,0 +1,11 @@
+import { Client } from 'pg';
+const c = new Client({ connectionString: 'postgresql://neondb_owner:npg_D2rxp4UHwneE@ep-plain-smoke-bjr1jngt-pooler.c-3.eu-west-2.aws.neon.tech/neondb?sslmode=require' });
+await c.connect();
+const u = await c.query("select id, email, \"emailVerified\" from neon_auth.\"user\" where email like 'probe.test%' order by \"createdAt\" desc limit 5");
+console.log('USERS', JSON.stringify(u.rows));
+const a = await c.query('select provider, "userId" from neon_auth.account order by "createdAt" desc limit 5');
+console.log('ACCOUNTS', JSON.stringify(a.rows));
+const s = await c.query('select id, "userId", "expiresAt" from neon_auth."session" order by "createdAt" desc limit 3');
+console.log('SESSIONS', JSON.stringify(s.rows));
+await c.end();
+process.exit(0);

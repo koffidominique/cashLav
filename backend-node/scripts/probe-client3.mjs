@@ -1,0 +1,10 @@
+const B='https://ep-plain-smoke-bjr1jngt.neonauth.c-3.eu-west-2.aws.neon.tech/neondb/auth';
+const response = await fetch(`${B}/sign-in/email`, {method:'POST', headers:{'Content-Type':'application/json', Origin:'http://localhost:3000'}, body: JSON.stringify({email:'probe.test+4@example.com', password:'SI_SECRET_PASSWORD_W93PHN6K', rememberMe:true})});
+const data = await response.json();
+console.log('data keys', Object.keys(data));
+console.log('token', data.token?.slice(0,10));
+const sc = response.headers.get('set-cookie');
+const m = /__Secure-neon-auth\.session_token=([^;]+)/.exec(sc ?? '');
+console.log('cookieToken', m?.[1]?.slice(0,10));
+const r2 = await fetch(`${B}/get-session`, {headers:{Cookie:`__Secure-neon-auth.session_token=${m?.[1]}`, Origin:'http://localhost:3000'}});
+console.log('jwt', r2.headers.get('set-auth-jwt')?.slice(0,20));

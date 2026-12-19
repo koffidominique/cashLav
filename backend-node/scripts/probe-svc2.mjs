@@ -1,0 +1,13 @@
+import { AuthService } from '../src/modules/auth/auth-service.ts';
+import { NeonAuthClient } from '../src/modules/auth/neon-auth-client.ts';
+import { createNeonTokenVerifier } from '../src/modules/auth/token-verifier.ts';
+import { PostgresMembershipRepository } from '../src/modules/auth/membership-repository.ts';
+import { createDatabase } from '../src/config/database.ts';
+import { parseEnv } from '../src/config/env.ts';
+const config = parseEnv();
+const database = createDatabase(config);
+const svc = new AuthService(new NeonAuthClient(config), createNeonTokenVerifier(config), new PostgresMembershipRepository(database.executor), null);
+const r = await svc.login({email:'demo.owner2@servlav.test', password:'SI_SECRET_PASSWORD_W93PHN6K'});
+const s = r.session;
+console.log('tenantId:', s.tenantId, 'stationId:', s.stationId, 'role:', s.actorRole, 'email:', s.email, 'refresh len:', s.refreshToken?.length);
+await database.pool?.end?.(); process.exit(0);

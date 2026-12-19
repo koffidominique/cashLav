@@ -1,0 +1,10 @@
+import { Client } from 'pg';
+const c = new Client({ connectionString: 'postgresql://neondb_owner:npg_D2rxp4UHwneE@ep-plain-smoke-bjr1jngt-pooler.c-3.eu-west-2.aws.neon.tech/neondb?sslmode=require' });
+await c.connect();
+const m = await c.query("select user_id, tenant_id, role, station_id from erp_memberships limit 3");
+console.log('ERP_MEMBERSHIPS', JSON.stringify(m.rows));
+const tm = await c.query("select user_id, tenant_id, role, status from tenant_members limit 3");
+console.log('TENANT_MEMBERS', JSON.stringify(tm.rows));
+const cols = await c.query("select column_name from information_schema.columns where table_name='erp_memberships'");
+console.log('EM COLS', cols.rows.map(r=>r.column_name).join(','));
+await c.end(); process.exit(0);

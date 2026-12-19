@@ -1,0 +1,10 @@
+const { createNeonTokenVerifier } = await import('../src/modules/auth/token-verifier.ts');
+const { PostgresMembershipRepository } = await import('../src/modules/auth/membership-repository.ts');
+const { createDatabase } = await import('../src/config/database.ts');
+const { parseEnv } = await import('../src/config/env.ts');
+const config = parseEnv();
+const database = createDatabase(config);
+const m = new PostgresMembershipRepository(database.executor);
+const list = await m.listActiveMemberships('923d975f-b64e-49c5-8e44-a3bf6a09c683');
+console.log('MEMBERSHIPS', JSON.stringify(list).slice(0,400));
+await database.pool?.end?.(); process.exit(0);
