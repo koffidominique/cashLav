@@ -31,4 +31,16 @@ describe('environment configuration', () => {
   it('requires HTTPS for production auth and frontend origins', () => {
     expect(() => parseEnv({ ...valid, NODE_ENV: 'production', NEON_AUTH_ISSUER: 'https://auth.example.invalid', NEON_AUTH_AUDIENCE: 'api', FRONTEND_URL: 'http://app.example.invalid' })).toThrow(/HTTPS/);
   });
+
+  it('accepts the deployed Neon Auth base URL, issuer, audience and JWKS', () => {
+    const config = parseEnv({
+      ...valid,
+      NEON_AUTH_ISSUER: 'https://auth.example.invalid',
+      NEON_AUTH_AUDIENCE: 'https://auth.example.invalid',
+      NEON_AUTH_BASE_URL: 'https://auth.example.invalid/neondb/auth',
+      NEON_AUTH_JWKS_URL: 'https://auth.example.invalid/neondb/auth/.well-known/jwks.json',
+    });
+    expect(config.NEON_AUTH_BASE_URL.endsWith('/neondb/auth')).toBe(true);
+    expect(config.NEON_AUTH_JWKS_URL).toContain('/.well-known/jwks.json');
+  });
 });

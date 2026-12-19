@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { ActiveMembership } from '../modules/auth/membership-repository.js';
 import { AuthenticationError, readBearerToken, type AuthenticatedIdentity, type TokenVerifier } from '../modules/auth/token-verifier.js';
+import type { TokenRevocation } from '../modules/auth/token-revocation.js';
 import { createRequestContext } from '../lib/request-context.js';
 
 export { requirePermission, requireScope } from './authorization.js';
@@ -12,7 +13,7 @@ declare module 'fastify' {
   }
 }
 
-export function registerAuthentication(app: FastifyInstance, verifier: TokenVerifier): void {
+export function registerAuthentication(app: FastifyInstance, verifier: TokenVerifier, revocation?: TokenRevocation): void {
   app.decorateRequest('identity', null);
   app.addHook('onRequest', async (request) => {
     const context = createRequestContext({
@@ -29,7 +30,11 @@ export function registerAuthentication(app: FastifyInstance, verifier: TokenVeri
   app.decorate('authenticate', async (request: FastifyRequest) => {
     const token = readBearerToken(request.headers.authorization);
     if (!token) throw new AuthenticationError('Bearer token required');
-    request.identity = await verifier.verify(token);
+    const identity = await verifier.verify(token);
+    if (revocation && await revocation.isRevoked(token, identity.expiresAt)) {
+      throw new AuthenticationError('Token has been revoked');
+    }
+    request.identity = identity;
   });
 }
 

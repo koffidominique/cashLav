@@ -16,7 +16,12 @@ export function registerAuthCredentialRoutes(app: FastifyInstance, authService: 
       schema: {
         summary: 'Authenticate with email and password via Neon Auth',
         body: { type: 'object', properties: { email: { type: 'string' }, password: { type: 'string' } }, required: ['email', 'password'] },
-        response: { default: { type: 'object', additionalProperties: true }, 200: { type: 'object', properties: { session: { type: 'object' } }, required: ['session'] } },
+        response: {
+          200: { type: 'object', properties: { session: { type: 'object', additionalProperties: true } }, required: ['session'] },
+          401: { type: 'object', properties: { error: { type: 'string' }, code: { type: 'string' }, requestId: { type: 'string' } }, required: ['error', 'code'] },
+          403: { type: 'object', properties: { error: { type: 'string' }, code: { type: 'string' }, requestId: { type: 'string' } }, required: ['error', 'code'] },
+          503: { type: 'object', properties: { error: { type: 'string' }, code: { type: 'string' }, requestId: { type: 'string' } }, required: ['error', 'code'] },
+        },
       },
     },
     async (request, reply) => {
@@ -61,7 +66,12 @@ export function registerAuthCredentialRoutes(app: FastifyInstance, authService: 
       schema: {
         summary: 'Refresh an expired access token using the refresh token',
         body: { type: 'object', properties: { refreshToken: { type: 'string' } }, required: ['refreshToken'] },
-        response: { default: { type: 'object', additionalProperties: true }, 200: { type: 'object', properties: { session: { type: 'object' } }, required: ['session'] } },
+        response: {
+          200: { type: 'object', properties: { session: { type: 'object', additionalProperties: true } }, required: ['session'] },
+          401: { type: 'object', properties: { error: { type: 'string' }, code: { type: 'string' }, requestId: { type: 'string' } }, required: ['error', 'code'] },
+          403: { type: 'object', properties: { error: { type: 'string' }, code: { type: 'string' }, requestId: { type: 'string' } }, required: ['error', 'code'] },
+          503: { type: 'object', properties: { error: { type: 'string' }, code: { type: 'string' }, requestId: { type: 'string' } }, required: ['error', 'code'] },
+        },
       },
     },
     async (request, reply) => {

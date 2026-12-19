@@ -10,6 +10,7 @@ import { bindPositionalParameters, type Database } from '../src/config/database.
 import { PostgresMembershipRepository } from '../src/modules/auth/membership-repository.js';
 import { AuthenticationError } from '../src/modules/auth/token-verifier.js';
 import { makeConfig, stubNeonAuthClient } from './cash-integration-helpers.js';
+import { createTokenRevocation } from '../src/modules/auth/token-revocation.js';
 
 const subject = '96b62438-d13f-4b1e-a10b-968dc74f830e';
 const verifier = { verify: async (token: string) => {
@@ -28,7 +29,7 @@ describe('onboarding PostgreSQL embarqué', () => {
     await pg.exec('CREATE SCHEMA auth; CREATE FUNCTION uuid_generate_v4() RETURNS uuid LANGUAGE sql AS $$ SELECT gen_random_uuid() $$;');
     const initial = await readFile(new URL('../../migrations/001_init_schema.sql', import.meta.url), 'utf8');
     await pg.exec(initial.replace('CREATE EXTENSION IF NOT EXISTS "uuid-ossp";', ''));
-    for (const name of ['002_node_tickets_numbering_idempotency.sql', '003_cash_ledger.sql', '004_erp_memberships.sql', '005_service_package_tenant.sql', '006_inventory_consumption.sql', '007_workspace_contract.sql', '008_onboarding_policy.sql']) {
+    for (const name of ['002_node_tickets_numbering_idempotency.sql', '003_cash_ledger.sql', '004_erp_memberships.sql', '005_service_package_tenant.sql', '006_inventory_consumption.sql', '007_workspace_contract.sql', '008_onboarding_policy.sql', '010_auth_token_revocations.sql']) {
       await pg.exec(await readFile(new URL(`../../migrations/${name}`, import.meta.url), 'utf8'));
     }
     await pg.exec(`UPDATE subscription_plans SET updated_at = NOW(), entitlements = '{"maxStations":1,"maxUsers":5,"allowCrossStationAnalytics":false,"allowInventoryModule":true,"allowLoyaltyCRM":false,"allowCompensatingRefunds":false}'::jsonb WHERE code = 'STARTER';
@@ -40,7 +41,8 @@ describe('onboarding PostgreSQL embarqué', () => {
     } });
     app = await buildApp({ config: makeConfig('postgresql://example.invalid/test'),
       database: { health: { ping: async () => undefined }, db: db as unknown as Database },
-      memberships, tokenVerifier: verifier, neonAuthClient: stubNeonAuthClient, ticketsWritesEnabled: true, logger: false });
+      memberships, tokenVerifier: verifier, neonAuthClient: stubNeonAuthClient, ticketsWritesEnabled: true, logger: false,
+      tokenRevocation: createTokenRevocation(db as unknown as Database), });
   }, 30000);
   afterAll(async () => { await app?.close(); await pg.close(); });
 
@@ -205,5 +207,20 @@ describe('onboarding PostgreSQL embarqué', () => {
   it('refuse un jeton invalide', async () => {
     const response = await app.inject({ method: 'POST', url: '/api/v1/auth/onboarding', payload: { ...payload, accessToken: 'invalid' } });
     expect(response.statusCode).toBe(401);
+  });
+
+  it('révoque le jeton d’accès à la déconnexion', async () => {
+    const onboarded = await app.inject({ method: 'POST', url: '/api/v1/auth/onboarding',
+      payload: { ...payload, accessToken: 'new-user', refreshToken: 'refresh-new' } });
+    expect(onboarded.statusCode, onboarded.body).toBe(200);
+    const tenant = onboarded.json().session.tenantId;
+    const station = onboarded.json().session.stationId;
+    const headers = { authorization: 'Bearer new-user', 'x-tenant-id': tenant, 'x-station-id': station };
+    const before = await app.inject({ method: 'GET', url: '/api/v1/app/workspace', headers });
+    expect(before.statusCode, before.body).toBe(200);
+    const logout = await app.inject({ method: 'POST', url: '/api/v1/auth/logout', headers });
+    expect(logout.statusCode, logout.body).toBe(200);
+    const after = await app.inject({ method: 'GET', url: '/api/v1/app/workspace', headers });
+    expect(after.statusCode, after.body).toBe(401);
   });
 });

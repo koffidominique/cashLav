@@ -106,3 +106,21 @@ Le rapport final indique l’existant, corrections, migrations/suppressions, don
 ## État d’exécution courant
 
 Le travail doit continuer depuis le dépôt existant et la branche Arena active. Des documents d’audit, fondation Fastify/Drizzle, vérification JWT et première résolution de memberships/RBAC ont déjà été commencés; leur statut doit être vérifié dans Git et leurs limitations/tests réels conservés. Les flows Neon Auth, guards sur routes métier, migrations vérifiées, synchronisation complète et retrait Go ne sont pas réputés terminés tant que les tests et parités exigés ne sont pas satisfaits.
+
+### Phases 2 et 3 — Terminées
+
+**Phase 2 (Backend subscription & entitlements) :**
+- `EntitlementsEngine` : moteur de droits, plans STARTER/PRO/ENTERPRISE, gardes d'accès `FeatureAccessGuard`, limites de création, calcul d'économies de mise à niveau — 100% statements/fonctions/lignes (31 tests unitaires).
+- `SubscriptionWorkflowService` : demandes d'abonnement (NEW/RENEWAL/UPGRADE/DOWNGRADE), révision/approbation, activation, annulation, paiements manuels, historique, détection des expirations — 98% couverture.
+- Routes SuperAdmin : 6 endpoints (plans, détail, mise à jour entitlements, override appliquer/supprimer, entitlements effectives), garde SUPERADMIN, validation Zod manuelle — 100% couverture des services, 5/5 tests routes passés.
+- Suite backend vitest : 140 tests passés, 21 ignorés, couverture globale 68.6% statements.
+- Typecheck `tsc --noEmit` : propre.
+
+**Phase 3 (Documentation) :**
+- `docs/api/SUBSCRIPTION_API.md` — endpoints abonnement
+- `docs/api/ENTITLEMENTS_API.md` — endpoints entitlements
+- `docs/api/SUPERADMIN_API.md` — superadmin (pointe vers `docs/superadmin/API_SUPERADMIN.md`)
+- `docs/guides/PLAN_MIGRATION_GUIDE.md` — migration des plans
+- `docs/guides/OVERRIDE_MANAGEMENT_GUIDE.md` — gestion des overrides
+- `docs/guides/IVOIRE_PURCHASING_POWER.md` — pouvoir d'achat Côte d'Ivoire (XOF/FCFA, Mobile Money)
+- `Roadmap.md` — items Phase 2/3 ajoutés

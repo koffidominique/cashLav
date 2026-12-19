@@ -1,5 +1,6 @@
 import {
   pgTable,
+  index,
   text,
   integer,
   boolean,
@@ -319,3 +320,41 @@ export const auditLogs = pgTable('audit_logs', {
   userAgent: text('user_agent'),
   createdAt: timestamp('created_at').notNull().defaultNow(),
 });
+
+export const planOverrides = pgTable('plan_overrides', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').references(() => tenants.id, { onDelete: 'cascade' }).notNull(),
+  overrideData: jsonb('override_data').notNull(),
+  expiresAt: timestamp('expires_at'),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+  updatedAt: timestamp('updated_at').notNull().defaultNow(),
+}, (table) => ({
+  tenantIdx: index('plan_overrides_tenant_idx').on(table.tenantId),
+  expiresIdx: index('plan_overrides_expires_idx').on(table.expiresAt),
+}));
+
+export const planVersions = pgTable('plan_versions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').references(() => tenants.id, { onDelete: 'cascade' }).notNull(),
+  planCode: text('plan_code').notNull(),
+  entitlements: jsonb('entitlements').notNull(),
+  changedAt: timestamp('changed_at').notNull().defaultNow(),
+  changedBy: text('changed_by'),
+  reason: text('reason'),
+}, (table) => ({
+  tenantIdx: index('plan_versions_tenant_idx').on(table.tenantId),
+}));
+
+export const upgradeRules = pgTable('upgrade_rules', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').references(() => tenants.id, { onDelete: 'cascade' }).notNull(),
+  minMonthsActive: integer('min_months_active').default(0),
+  minCashSessions: integer('min_cash_sessions').default(0),
+  noUnpaidExpenses: boolean('no_unpaid_expenses').default(false),
+  allowedTargetPlans: text('allowed_target_plans').notNull().default('[]'),
+  active: boolean('active').default(true),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+  updatedAt: timestamp('updated_at').notNull().defaultNow(),
+}, (table) => ({
+  tenantIdx: index('upgrade_rules_tenant_idx').on(table.tenantId),
+}));

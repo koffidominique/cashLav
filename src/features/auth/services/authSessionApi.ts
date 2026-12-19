@@ -13,12 +13,22 @@ import {
   saveAuth,
   storedAuth,
 } from "./authStorage.ts";
+import { AuthUnavailableError } from "../../../lib/authErrors.ts";
 
 export async function authConfig(): Promise<AuthConfig> {
   const response = await fetch("/api/v1/auth/config", { cache: "no-store" });
-  const data = await responseJSON(response);
-  if (!response.ok)
-    throw responseError(data, "Configuration authentification indisponible");
+  if (!response.ok) {
+    throw new AuthUnavailableError(
+      `Configuration authentification indisponible (${response.status})`,
+      { status: response.status, transient: response.status >= 500 || response.status === 429 },
+    );
+  }
+  let data: Record<string, unknown>;
+  try {
+    data = await responseJSON(response);
+  } catch (error) {
+    throw new AuthUnavailableError("Configuration authentification indisponible", { cause: error });
+  }
   return {
     configured: data.configured === true,
     emailActionsReady: data.emailActionsReady === true,
@@ -85,19 +95,36 @@ export async function requestPasswordReset(email: string): Promise<string> {
     : "Si un compte correspond à cette adresse, un e-mail de récupération va être envoyé.";
 }
 
+export async function resetPassword(token: string, password: string): Promise<void> {
+  if (password.length < 5)
+    throw new Error("Le mot de passe doit contenir au moins 5 caractères.");
+  const response = await fetch("/api/v1/auth/reset-password", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token, password }),
+  });
+  const data = await responseJSON(response);
+  if (!response.ok)
+    throw responseError(data, "La réinitialisation du mot de passe a échoué");
+}
+
 export async function updatePassword(
   accessToken: string,
   password: string,
 ): Promise<void> {
   if (password.length < 5)
     throw new Error("Le mot de passe doit contenir au moins 5 caractères.");
+  const sessionToken = storedAuth()?.refreshToken;
   const response = await fetch("/api/v1/auth/password", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${accessToken}`,
     },
-    body: JSON.stringify({ password }),
+    body: JSON.stringify({
+      password,
+      ...(sessionToken ? { refreshToken: sessionToken } : {}),
+    }),
   });
   const data = await responseJSON(response);
   if (!response.ok)

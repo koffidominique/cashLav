@@ -1,6 +1,7 @@
 import { ZodError } from 'zod';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { AuthService } from '../modules/auth/auth-service.js';
+import { NeonAuthClientError } from '../modules/auth/neon-auth-client.js';
 import { readBearerToken } from '../modules/auth/token-verifier.js';
 
 interface OnboardingBody {
@@ -116,7 +117,7 @@ export function registerAuthMiscRoutes(app: FastifyInstance, authService: AuthSe
       schema: {
         summary: 'Reset password using a recovery token',
         security: [{ bearerAuth: [] }],
-        body: { type: 'object', properties: { password: { type: 'string' } }, required: ['password'] },
+        body: { type: 'object', properties: { password: { type: 'string' }, refreshToken: { type: 'string' } }, required: ['password'] },
         response: { default: { type: 'object', additionalProperties: true },
           200: { type: 'object', properties: { success: { type: 'boolean' } }, required: ['success'] },
           401: { type: 'object', properties: { error: { type: 'string' }, requestId: { type: 'string' } }, required: ['error', 'requestId'] },
@@ -126,14 +127,50 @@ export function registerAuthMiscRoutes(app: FastifyInstance, authService: AuthSe
     },
     async (request, reply) => {
       try {
-        const token = readBearerToken(request.headers.authorization);
-        const body = (request.body ?? {}) as { password?: string };
+        const body = (request.body ?? {}) as { password?: string; refreshToken?: string };
+        const token = body.refreshToken ?? readBearerToken(request.headers.authorization);
         if (!token) return reply.code(401).send({ error: 'Bearer token required', requestId: request.id });
         await authService.password(token, body.password ?? '');
         return reply.code(200).send({ success: true });
       } catch (error) {
         request.log.error({ errorName: error instanceof Error ? error.name : 'UnknownError' }, 'Password reset failed');
         return reply.code(503).send({ error: 'Le mot de passe n’a pas pu être modifié', requestId: request.id, code: 'PASSWORD_RESET_FAILED' });
+      }
+    },
+  );
+
+  app.post(
+    '/api/v1/auth/reset-password',
+    {
+      schema: {
+        summary: 'Reset a password with a Better Auth recovery token',
+        body: {
+          type: 'object',
+          properties: {
+            token: { type: 'string' },
+            password: { type: 'string' },
+          },
+          required: ['token', 'password'],
+        },
+        response: {
+          200: { type: 'object', properties: { success: { type: 'boolean' } }, required: ['success'] },
+          400: { type: 'object', properties: { error: { type: 'string' }, code: { type: 'string' } }, required: ['error', 'code'] },
+          401: { type: 'object', properties: { error: { type: 'string' }, code: { type: 'string' } }, required: ['error', 'code'] },
+          503: { type: 'object', properties: { error: { type: 'string' }, code: { type: 'string' } }, required: ['error', 'code'] },
+        },
+      },
+    },
+    async (request, reply) => {
+      const body = (request.body ?? {}) as { token?: string; password?: string };
+      try {
+        await authService.resetPassword(body.token ?? '', body.password ?? '');
+        return reply.code(200).send({ success: true });
+      } catch (error) {
+        request.log.error({ errorName: error instanceof Error ? error.name : 'UnknownError' }, 'Password reset failed');
+        if (error instanceof NeonAuthClientError && error.status >= 400 && error.status < 500) {
+          return reply.code(400).send({ error: 'Lien de récupération invalide ou expiré', code: 'RESET_PASSWORD_FAILED' });
+        }
+        return reply.code(503).send({ error: 'Réinitialisation impossible', code: 'RESET_PASSWORD_UNAVAILABLE' });
       }
     },
   );
@@ -153,7 +190,7 @@ export function registerAuthMiscRoutes(app: FastifyInstance, authService: AuthSe
     },
     async (request, reply) => {
       const token = readBearerToken(request.headers.authorization);
-      await authService.logout(token ?? undefined);
+      await authService.logout(token ?? undefined, request.identity?.expiresAt);
       return reply.code(200).send({ success: true });
     },
   );

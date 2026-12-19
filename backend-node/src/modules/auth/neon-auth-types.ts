@@ -11,6 +11,18 @@ export interface NeonAuthUser {
   full_name?: string;
 }
 
+export interface NeonAuthSession {
+  id: string;
+  token: string;
+  expiresAt: string;
+  userId: string;
+}
+
+export interface NeonAuthSessionResponse {
+  session?: NeonAuthSession | null;
+  user?: NeonAuthUser | null;
+}
+
 export interface NeonAuthConfig {
   configured: boolean;
   emailActionsReady: boolean;
@@ -28,9 +40,11 @@ export class NeonAuthClientError extends Error {
 }
 
 export async function parseNeonJsonResponse(response: Response): Promise<unknown> {
+  if (response.status === 204 || response.status === 205) return null;
   const contentType = response.headers.get('content-type') ?? '';
   if (!contentType.includes('json')) {
     const text = await response.text().catch(() => '');
+    if (response.ok) return null;
     throw new NeonAuthClientError(
       text || `Neon Auth responded with status ${response.status}`,
       response.status,

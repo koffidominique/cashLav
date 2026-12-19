@@ -1,4 +1,4 @@
-import { storedAuth, refreshAuth } from "../auth.ts";
+import { storedAuth } from "../auth.ts";
 import type { WorkspaceSnapshot, SessionContext } from "../../types/erp.ts";
 
 const CACHE_KEY_PREFIX = "washflow_workspace_cache_v2_";

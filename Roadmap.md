@@ -43,6 +43,10 @@ Feuille de route architecturale, métier et technique alignée sur le Master Pro
 - [x] **Tests Anti-Régression** : suite automatisée (`npm test`, 17 tests) couvrant les 5 piliers, SMS, planning et JWT.
 - [x] **SMS simulé Côte d’Ivoire** : déclenchement à `FINITION` ou fin directe, journal idempotent, renvoi manuel et configuration opérateur.
 - [x] **Planning hebdomadaire** : laveurs/chefs d’équipe, rotations, pointage, congés/permissions et export CSV.
+- [x] **Entitlements Engine & Feature Access Control** : moteur de droits centralisé, plans STARTER/PRO/ENTERPRISE, gardes d'accès fonctionnels, limites de stations/laveurs/managers, calcul d'économies de mise à niveau (100% couverture, 31 tests).
+- [x] **Subscription Workflow Service** : création de demandes d'abonnement, révision/approbation, activation, annulation, paiements manuels, historique, détection des expirations (98% couverture).
+- [x] **Portail SuperAdmin SaaS (routes & services)** : 6 endpoints (lister plans, détail plan, modifier entitlements, appliquer override, supprimer override, entitlements effectives), garde SUPERADMIN, validation Zod manuelle des paramètres, 100% couverture des services superadmin.
+- [x] **Tests anti-régression Phase 2** : suite backend vitest (140 tests passés, 21 ignorés), entitlements-engine à 100% statements/fonctions/lignes, superadmin à 100%, couverture globale backend 68.6% statements.
 - [x] **Backend Go 1.22+** : `go test ./...` réussi avec Go 1.22.10 et 1.23.9 ; routes SMS/planning PostgreSQL et JWT.
 
 ### B. Reste à exécuter lors du déploiement sur votre infrastructure cible (Hors Sandbox)

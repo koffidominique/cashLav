@@ -45,6 +45,8 @@ export function createNeonTokenVerifier(
     async verify(token) {
       try {
         const { payload } = await jwtVerify(token, jwks, {
+          // Neon Auth (Better Auth) signs JWTs with iss/aud equal to the
+          // Neon Auth host itself; only enforce them when explicitly set.
           ...(config.NEON_AUTH_ISSUER ? { issuer: config.NEON_AUTH_ISSUER } : {}),
           ...(config.NEON_AUTH_AUDIENCE ? { audience: config.NEON_AUTH_AUDIENCE } : {}),
           algorithms: ['RS256', 'ES256', 'EdDSA'],

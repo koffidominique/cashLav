@@ -1,6 +1,7 @@
 import type { OnboardingProvisioner } from './onboarding-provisioner.js';
 import type { TokenVerifier } from './token-verifier.js';
 import type { MembershipResolver } from './membership-repository.js';
+import type { TokenRevocation } from './token-revocation.js';
 import { NeonAuthClient } from './neon-auth-client.js';
 import type {
   AuthConfigResponse,
@@ -37,6 +38,7 @@ export class AuthService {
     private readonly tokenVerifier: TokenVerifier,
     private readonly memberships: MembershipResolver,
     private readonly provisioner: OnboardingProvisioner | null = null,
+    private readonly tokenRevocation: TokenRevocation | null = null,
   ) {}
 
   async getSession(accessToken: string): Promise<{ session: AuthSessionResponse }> {
@@ -132,8 +134,11 @@ export class AuthService {
     return { session };
   }
 
-  async logout(accessToken?: string): Promise<{ success: boolean }> {
+  async logout(accessToken?: string, expiresAt?: number): Promise<{ success: boolean }> {
     await this.neonAuth.logout(accessToken);
+    if (accessToken && expiresAt !== undefined && this.tokenRevocation) {
+      await this.tokenRevocation.revoke(accessToken, expiresAt);
+    }
     return { success: true };
   }
 
@@ -146,7 +151,13 @@ export class AuthService {
   }
 
   async password(accessToken: string, password: string): Promise<{ success: boolean }> {
-    await this.neonAuth.resetPassword(accessToken, password);
+    // accessToken here is the opaque Better Auth session token stored in
+    // refreshToken by our session contract; fall back to it if provided.
+    await this.neonAuth.changePassword(accessToken, password);
     return { success: true };
+  }
+
+  async resetPassword(token: string, password: string): Promise<void> {
+    await this.neonAuth.resetPassword(token, password);
   }
 }

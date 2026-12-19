@@ -6,6 +6,7 @@ import {
   login,
   logout,
   requestPasswordReset,
+  resetPassword,
   signUp,
   updatePassword,
   type AuthSession,
@@ -169,7 +170,7 @@ export function useLoginFlow({ configured, signupReady, isAdmin, onLogin }: UseL
       } else if (view === 'reset-password') {
         if (!recoveryAccessToken) throw new Error('Lien de récupération invalide ou expiré.');
         if (password !== passwordConfirmation) throw new Error('Les mots de passe ne correspondent pas.');
-        await updatePassword(recoveryAccessToken, password);
+        await resetPassword(recoveryAccessToken, password);
         clearPendingRecoveryToken();
         setRecoveryAccessToken('');
         setPassword('');

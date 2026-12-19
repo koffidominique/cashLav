@@ -15,7 +15,9 @@ import { registerWorkspaceRoutes } from './routes/workspace.js';
 import { registerOrderTransitionRoute } from './routes/orders-transition.js';
 import { registerOrderCreateRoute } from './routes/orders-create.js';
 import { registerSmsRoutes } from './routes/sms.js';
+import { registerSuperAdminRoutes } from './routes/superadmin.js';
 import { registerTicketsRoutes } from './routes/tickets.js';
+import { registry } from './modules/subscription/subscription-metrics.js';
 
 // Domain schemas with Zod validation - available for use by domain routers
 import { overviewQuerySchema, analyticsOverviewSchema } from './domains/analytics-domain.ts';
@@ -56,7 +58,7 @@ export async function buildApp(dependencies: AppDependencies): Promise<FastifyIn
   await app.register(cors, { origin: dependencies.config.FRONTEND_URL, credentials: true });
   await app.register(rateLimit, { max: 120, timeWindow: '1 minute' });
 
-  registerAuthentication(app, dependencies.tokenVerifier);
+  registerAuthentication(app, dependencies.tokenVerifier, dependencies.tokenRevocation ?? undefined);
 
   const container = buildContainer(dependencies);
 
@@ -79,7 +81,14 @@ export async function buildApp(dependencies: AppDependencies): Promise<FastifyIn
   registerOrderTransitionRoute(app, container);
   registerSmsRoutes(app, container);
   registerCashRoutes(app, container);
+  registerSuperAdminRoutes(app, container);
   registerHealthRoutes(app, dependencies);
+
+  // Prometheus metrics endpoint
+  app.get('/metrics', async (_request, reply) => {
+    const metrics = await registry.metrics();
+    reply.type('text/plain; version=0.0.4; charset=utf-8').send(metrics);
+  });
 
   // Apply security middleware to all routes
   // - requireScope: enforces tenant and station headers

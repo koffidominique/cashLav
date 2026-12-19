@@ -23,7 +23,7 @@ try {
     for (const file of [
     '001_init_schema.sql', '002_node_tickets_numbering_idempotency.sql', '003_cash_ledger.sql',
     '004_erp_memberships.sql', '005_service_package_tenant.sql', '006_inventory_consumption.sql',
-    '007_workspace_contract.sql', '008_onboarding_policy.sql', '009_ticket_cancel_reason.sql',
+    '007_workspace_contract.sql', '008_onboarding_policy.sql', '009_ticket_cancel_reason.sql', '010_auth_token_revocations.sql',
   ]) {
     await client.query(await readFile(new URL(`../../migrations/${file}`, import.meta.url), 'utf8'));
       console.log(`Prepared ${file}`);

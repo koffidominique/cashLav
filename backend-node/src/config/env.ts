@@ -16,6 +16,7 @@ const envSchema = z.object({
     .enum(['true', 'false'])
     .default('false')
     .transform((value) => value === 'true'),
+  REDIS_URL: z.string().url().optional(),
 }).superRefine((value, ctx) => {
   if (value.NODE_ENV === 'production') {
     if (!value.NEON_AUTH_ISSUER || !value.NEON_AUTH_AUDIENCE) {

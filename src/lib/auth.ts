@@ -19,6 +19,7 @@ export {
   login,
   logout,
   requestPasswordReset,
+  resetPassword,
   signUp,
   updatePassword,
 } from "../features/auth/services/authSessionApi.ts";

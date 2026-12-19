@@ -42,6 +42,7 @@ const EXPECTED_COLUMNS: Record<string, string[]> = {
   roles: ['tenant_id', 'slug'],
   role_permissions: ['role_id', 'permission_id'],
   permissions: ['slug'],
+  revoked_access_tokens: ['token_hash', 'expires_at'],
   onboarding_policy: ['plan_code', 'subscription_status', 'duration_days'],
 };
 
@@ -67,7 +68,7 @@ async function main() {
     if (missingTables.length) console.error(`Missing tables: ${missingTables.join(', ')}`);
     if (missingColumns.length) console.error(`Missing columns: ${missingColumns.join(', ')}`);
     if (missingTables.length || missingColumns.length) {
-      console.error('Schema audit failed: review migrations (001-009) and the documented migration procedure before any write.');
+      console.error('Schema audit failed: review migrations (001-010) and the documented migration procedure before any write.');
       process.exitCode = 1;
     } else {
       console.log('Schema audit passed: tables and columns required by the complete journey are present.');

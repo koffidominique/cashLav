@@ -14,57 +14,99 @@ export {
   type NeonAuthUser,
 } from './neon-auth-types.js';
 
+interface NeonAuthSessionUser {
+  id?: string;
+  email?: string;
+  name?: string;
+}
+
+interface NeonAuthSessionPayload {
+  session?: {
+    expiresAt?: string;
+  } | null;
+  user?: NeonAuthSessionUser | null;
+}
+
+interface RequestResult {
+  data: unknown;
+  jwt: string | null;
+  sessionToken: string | null;
+}
+
 /**
- * Minimal REST client for the Neon Auth provider API.
- * Neon Auth is the identity provider; this client delegates user management
- * (signup, login, password recovery, password reset) to it and returns the
- * tokens it issues. The backend verifies those tokens cryptographically via
- * createNeonTokenVerifier (JWKS).
+ * REST client for the Neon Auth managed service (Better Auth).
+ * Uses the provider's JSON endpoints: `/ok`, `/sign-up/email`,
+ * `/sign-in/email`, `/get-session`, `/forget-password`, `/reset-password`,
+ * `/change-password` and `/sign-out`. The opaque session token travels in
+ * `__Secure-neon-auth.session_token`; the short-lived JWT is returned by
+ * `/get-session` in the `set-auth-jwt` header and is what the backend verifies.
  */
 export class NeonAuthClient {
   private readonly baseUrl: string;
+  private readonly origin: string;
+  private readonly jwksUrl: string | null;
 
-  constructor(config: Pick<AppConfig, 'NEON_AUTH_BASE_URL'>) {
-    this.baseUrl = config.NEON_AUTH_BASE_URL.replace(/\/$/, '');
+  constructor(config: Pick<AppConfig, 'NEON_AUTH_BASE_URL' | 'FRONTEND_URL'> & Partial<Pick<AppConfig, 'NEON_AUTH_JWKS_URL'>>) {
+    this.baseUrl = config.NEON_AUTH_BASE_URL.replace(/\/+$/, '');
+    this.origin = config.FRONTEND_URL;
+    this.jwksUrl = config.NEON_AUTH_JWKS_URL ? config.NEON_AUTH_JWKS_URL.replace(/\/+$/, '') : null;
   }
 
   private async request(
     path: string,
     options: { method?: string; body?: unknown; token?: string } = {},
-  ): Promise<unknown> {
-    const url = `${this.baseUrl}${path}`;
+  ): Promise<RequestResult> {
     const headers: Record<string, string> = {
+      Accept: 'application/json',
       'Content-Type': 'application/json',
+      Origin: this.origin,
     };
-    if (options.token) headers.Authorization = `Bearer ${options.token}`;
+    if (options.token) headers.Cookie = sessionCookie(options.token);
     const fetchInit: RequestInit = {
       method: options.method ?? 'GET',
       headers,
     };
-    if (options.body !== undefined) {
-      fetchInit.body = JSON.stringify(options.body);
-    }
-    const response = await fetch(url, fetchInit);
+    if (options.body !== undefined) fetchInit.body = JSON.stringify(options.body);
+    const response = await fetch(`${this.baseUrl}${path}`, fetchInit);
     const data = await parseNeonJsonResponse(response);
     if (!response.ok) {
-      const message =
-        data && typeof data === 'object' && 'message' in data
-          ? String((data as Record<string, unknown>).message)
-          : `Neon Auth request failed (${response.status})`;
-      throw new NeonAuthClientError(message, response.status);
+      throw new NeonAuthClientError(errorMessage(data, response.status), response.status);
     }
-    return data;
+    return {
+      data,
+      jwt: response.headers.get('set-auth-jwt'),
+      sessionToken: readSessionCookie(response.headers.get('set-cookie')),
+    };
   }
 
+  /** Provider health/config probe. Falls back to the JWKS endpoint on older builds. */
   async health(): Promise<NeonAuthConfig> {
-    const data = (await this.request('/v1/config', { method: 'GET' })) as
-      | Record<string, unknown>
-      | null;
-    return {
-      configured: data?.['configured'] === true,
-      emailActionsReady: data?.['email_actions_ready'] === true,
-      signupReady: data?.['signup_ready'] === true,
-    };
+    const unavailable = { configured: false, emailActionsReady: false, signupReady: false };
+    try {
+      const response = await fetch(`${this.baseUrl}/ok`, {
+        headers: { Accept: 'application/json', Origin: this.origin },
+      });
+      if (response.ok) return { configured: true, emailActionsReady: true, signupReady: true };
+      if (response.status !== 404) return unavailable;
+    } catch {
+      return unavailable;
+    }
+    return this.healthFromJwks();
+  }
+
+  async getConfig(): Promise<NeonAuthConfig> {
+    return this.health();
+  }
+
+  private async healthFromJwks(): Promise<NeonAuthConfig> {
+    const url = this.jwksUrl ?? `${this.baseUrl}/.well-known/jwks.json`;
+    try {
+      const response = await fetch(url);
+      const ready = response.ok;
+      return { configured: ready, emailActionsReady: ready, signupReady: ready };
+    } catch {
+      return { configured: false, emailActionsReady: false, signupReady: false };
+    }
   }
 
   async signup(
@@ -75,102 +117,145 @@ export class NeonAuthClient {
     pendingEmailConfirmation: boolean;
     tokens?: NeonAuthTokens;
   }> {
-    const data = (await this.request('/v1/signup', {
+    const response = await this.request('/sign-up/email', {
       method: 'POST',
-      body: { email, password, data: { full_name: fullName } },
-    })) as Record<string, unknown> | null;
-
-    const pending = data?.['pending_email_confirmation'] === true;
-    const tokens =
-      data?.['access_token'] && data?.['refresh_token']
-        ? {
-            access_token: String(data['access_token']),
-            refresh_token: String(data['refresh_token']),
-            expires_in: typeof data['expires_in'] === 'number'
-              ? data['expires_in']
-              : 24 * 60 * 60,
-            email,
-          }
-        : undefined;
-    return { pendingEmailConfirmation: pending, ...(tokens ? { tokens } : {}) };
-  }
-
-  async login(email: string, password: string): Promise<NeonAuthTokens> {
-    const data = (await this.request('/v1/token', {
-      method: 'POST',
-      body: { email, password },
-    })) as Record<string, unknown> | null;
-
-    if (!data?.['access_token'] || !data?.['refresh_token']) {
-      throw new NeonAuthClientError('Neon Auth did not return tokens', 502);
-    }
+      body: { email, password, name: fullName, rememberMe: true },
+    });
+    if (!response.sessionToken) return { pendingEmailConfirmation: true };
+    const session = await this.getSession(response.sessionToken);
+    const accessToken = response.jwt ?? session.jwt;
+    if (!accessToken) return { pendingEmailConfirmation: true };
     return {
-      access_token: String(data['access_token']),
-      refresh_token: String(data['refresh_token']),
-      expires_in: typeof data['expires_in'] === 'number' ? data['expires_in'] : 24 * 60 * 60,
-      email,
+      pendingEmailConfirmation: false,
+      tokens: this.tokensFrom(accessToken, response.sessionToken, email),
     };
   }
 
-  async refresh(refreshToken: string): Promise<NeonAuthTokens> {
-    const data = (await this.request('/v1/refresh', {
+  async login(email: string, password: string): Promise<NeonAuthTokens> {
+    const response = await this.request('/sign-in/email', {
       method: 'POST',
-      body: { refresh_token: refreshToken },
-    })) as Record<string, unknown> | null;
-
-    if (!data?.['access_token']) {
+      body: { email, password, rememberMe: true },
+    });
+    if (!response.sessionToken) {
+      throw new NeonAuthClientError('Neon Auth did not return a session token', 502);
+    }
+    const session = await this.getSession(response.sessionToken);
+    const accessToken = response.jwt ?? session.jwt;
+    if (!accessToken) {
       throw new NeonAuthClientError('Neon Auth did not return an access token', 502);
     }
+    return this.tokensFrom(accessToken, response.sessionToken, email);
+  }
+
+  /** Exchange the opaque session token for a fresh short-lived JWT. */
+  async refresh(refreshToken: string): Promise<NeonAuthTokens> {
+    const session = await this.getSession(refreshToken);
+    if (!session.jwt) {
+      throw new NeonAuthClientError('Neon Auth did not return an access token', 401);
+    }
+    return this.tokensFrom(session.jwt, refreshToken, session.user.email || undefined);
+  }
+
+  async getSession(sessionToken: string): Promise<{
+    user: NeonAuthUser;
+    jwt: string | null;
+    expiresAt: number | null;
+  }> {
+    const { data, jwt } = await this.request('/get-session', { token: sessionToken });
+    const payload = (data ?? {}) as NeonAuthSessionPayload;
+    const user = payload.user ?? {};
     return {
-      access_token: String(data['access_token']),
-      refresh_token: String(data?.['refresh_token'] ?? refreshToken),
-      expires_in: typeof data['expires_in'] === 'number' ? data['expires_in'] : 24 * 60 * 60,
-      email: typeof data['email'] === 'string' ? String(data['email']) : '',
+      user: {
+        id: typeof user.id === 'string' ? user.id : '',
+        email: typeof user.email === 'string' ? user.email : '',
+        ...(typeof user.name === 'string' ? { full_name: user.name } : {}),
+      },
+      jwt,
+      expiresAt: payload.session?.expiresAt ? Date.parse(payload.session.expiresAt) : decodeJwtExpires(jwt),
     };
   }
 
   async recover(email: string): Promise<{ message: string }> {
-    const data = (await this.request('/v1/recover', {
+    const { data } = await this.request('/forget-password', {
       method: 'POST',
-      body: { email },
-    })) as Record<string, unknown> | null;
+      body: { email, redirectTo: `${this.origin}/auth/reset` },
+    });
     return {
-      message:
-        typeof data?.['message'] === 'string'
-          ? String(data['message'])
-          : 'Si un compte correspond à cette adresse, un e-mail de récupération va être envoyé.',
+      message: errorMessage(data, 200, 'Si un compte correspond à cette adresse, un e-mail de récupération va être envoyé.'),
     };
   }
 
-  async resetPassword(accessToken: string, password: string): Promise<void> {
-    await this.request('/v1/password', {
+  async resetPassword(token: string, password: string): Promise<void> {
+    await this.request('/reset-password', {
       method: 'POST',
-      token: accessToken,
-      body: { password },
+      body: { newPassword: password, token },
     });
   }
 
-  async logout(accessToken?: string): Promise<void> {
-    const options: { method: string; body: {}; token?: string } = {
+  async changePassword(sessionToken: string, password: string): Promise<void> {
+    await this.request('/change-password', {
       method: 'POST',
-      body: {},
-    };
-    if (accessToken) options.token = accessToken;
-    await this.request('/v1/logout', options).catch(() => undefined);
+      token: sessionToken,
+      body: { newPassword: password },
+    });
   }
 
-  async getUser(accessToken: string): Promise<NeonAuthUser> {
-    const data = (await this.request('/v1/user', {
-      method: 'GET',
-      token: accessToken,
-    })) as Record<string, unknown> | null;
-    const user: NeonAuthUser = {
-      id: typeof data?.['id'] === 'string' ? String(data['id']) : '',
-      email: typeof data?.['email'] === 'string' ? String(data['email']) : '',
-    };
-    if (typeof data?.['full_name'] === 'string') {
-      user.full_name = String(data['full_name']);
-    }
-    return user;
+  async logout(sessionToken?: string): Promise<void> {
+    if (!sessionToken) return;
+    await this.request('/sign-out', {
+      method: 'POST',
+      token: sessionToken,
+      body: {},
+    }).catch(() => undefined);
   }
+
+  async getUser(sessionToken: string): Promise<NeonAuthUser> {
+    return (await this.getSession(sessionToken)).user;
+  }
+
+  private tokensFrom(jwt: string, sessionToken: string, email?: string): NeonAuthTokens {
+    const payload = decodeJwtPayload(jwt);
+    const expires = typeof payload.exp === 'number' ? payload.exp * 1000 : null;
+    const expiresIn = expires ? Math.max(60, Math.floor((expires - Date.now()) / 1000)) : 900;
+    return {
+      access_token: jwt,
+      refresh_token: sessionToken,
+      expires_in: expiresIn,
+      email: email ?? (typeof payload.email === 'string' ? payload.email : ''),
+    };
+  }
+}
+
+function sessionCookie(value: string): string {
+  return `__Secure-neon-auth.session_token=${value}`;
+}
+
+function readSessionCookie(setCookie: string | null): string | null {
+  if (!setCookie) return null;
+  const match = /__(?:Secure-)?neon-auth\.session_token=([^;]+)/.exec(setCookie);
+  return match?.[1] ?? null;
+}
+
+function errorMessage(data: unknown, status: number, fallback?: string): string {
+  if (data && typeof data === 'object' && 'message' in data) {
+    const message = (data as Record<string, unknown>).message;
+    if (typeof message === 'string' && message.trim()) return message;
+  }
+  return fallback ?? `Neon Auth request failed (${status})`;
+}
+
+function decodeJwtPayload(jwt: string): Record<string, unknown> {
+  try {
+    const parts = jwt.split('.');
+    if (parts.length < 2) return {};
+    return JSON.parse(Buffer.from(parts[1]!, 'base64url').toString('utf8')) as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+}
+
+function decodeJwtExpires(jwt: string | null): number | null {
+  if (!jwt) return null;
+  const exp = decodeJwtPayload(jwt).exp;
+  return typeof exp === 'number' ? exp * 1000 : null;
 }
