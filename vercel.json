@@ -1,0 +1,22 @@
+{
+  "buildCommand": "cd backend-node && npm run build",
+  "installCommand": "cd backend-node && npm install",
+  "framework": "nextjs",
+  "regions": ["cdg1", "fra1"],
+  "env": {
+    "NODE_ENV": "production",
+    "DATABASE_URL": "@database_url",
+    "REDIS_URL": "@redis_url",
+    "NEON_AUTH_ISSUER": "@neon_auth_issuer",
+    "NEON_AUTH_AUDIENCE": "@neon_auth_audience",
+    "NEON_AUTH_BASE_URL": "@neon_auth_base_url",
+    "NEON_AUTH_JWKS_URL": "@neon_auth_jwks_url",
+    "FRONTEND_URL": "@frontend_url"
+  },
+  "functions": {
+    "api/**/*.ts": {
+      "runtime": "@vercel/node@3",
+      "maxDuration": 30
+    }
+  }
+}
